@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api } from '@/api'
+import AppIcon from '@/components/AppIcon.vue'
+import ErrorState from '@/components/ErrorState.vue'
+import LoadingCards from '@/components/LoadingCards.vue'
 
 interface Person {
   id: string
@@ -24,9 +27,17 @@ const people = ref<Person[]>([])
 const visits = ref<{ email: string; page: string; at: string }[]>([])
 const email = ref('')
 const error = ref('')
+const loaded = ref(false)
+const loadError = ref('')
 async function load() {
-  people.value = (await api<{ people: Person[] }>('/api/people', { owner: false })).people
-  visits.value = (await api<{ visits: typeof visits.value }>('/api/people/visits', { owner: false })).visits
+  loadError.value = ''
+  try {
+    people.value = (await api<{ people: Person[] }>('/api/people', { owner: false })).people
+    visits.value = (await api<{ visits: typeof visits.value }>('/api/people/visits', { owner: false })).visits
+    loaded.value = true
+  } catch (e) {
+    loadError.value = (e as Error).message
+  }
 }
 onMounted(load)
 
@@ -52,47 +63,60 @@ async function remove(p: Person) {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div class="flex flex-col gap-4 md:gap-5">
+    <header>
+      <p class="eyebrow">Who can see what</p>
+      <h1 class="mt-1">Sharing</h1>
+    </header>
     <section class="card flex flex-col gap-3">
-      <h1>People</h1>
+      <h2>Invite someone</h2>
       <p class="muted text-sm">Only Google addresses on this list can sign in. Everyone here is read-only and sees only what you switch on. The AI’s evidence (who you talked to, transcript notes, room tidiness) is never shared. Removing someone signs them out at once.</p>
       <form class="flex flex-wrap gap-2" @submit.prevent="add">
-        <input v-model="email" type="email" required placeholder="name@gmail.com" aria-label="Google address" class="min-w-64" />
+        <input v-model="email" type="email" required placeholder="name@gmail.com" aria-label="Google address" class="flex-1 min-w-56" />
         <button class="btn" type="submit">Add</button>
-        <span v-if="error" role="alert" style="color: #c62828">{{ error }}</span>
       </form>
+      <p v-if="error" class="notice notice-error" role="alert"><AppIcon name="alert" class="notice-icon" /><span>{{ error }}</span></p>
     </section>
-    <p v-if="!people.length" class="muted">Nobody else yet: only you can sign in.</p>
-    <section v-for="p in people" :key="p.id" class="card flex flex-col gap-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <strong>{{ p.email }}</strong>
-        <span v-if="p.expired" class="text-xs px-2 py-0.5 rounded" style="background: var(--band)">expired</span>
-        <button class="btn-quiet ml-auto text-sm" type="button" @click="remove(p)">Remove</button>
-      </div>
-      <div class="grid sm:grid-cols-2 gap-1 text-sm">
-        <label v-for="[key, label] in SWITCHES" :key="key" class="flex items-center gap-2">
-          <input type="checkbox" :checked="p[key]" @change="patch(p, { [key]: ($event.target as HTMLInputElement).checked })" />
-          {{ label }}
+    <ErrorState v-if="loadError" :message="loadError" @retry="load" />
+    <LoadingCards v-else-if="!loaded" :blocks="1" />
+    <template v-else>
+      <section v-if="!people.length" class="card flex items-start gap-3">
+        <AppIcon name="lock" class="w-5 h-5 mt-0.5 shrink-0" style="color: var(--accent)" />
+        <p class="muted">Nobody else yet: only you can sign in.</p>
+      </section>
+      <section v-for="p in people" :key="p.id" class="card flex flex-col gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <strong class="break-all">{{ p.email }}</strong>
+          <span v-if="p.expired" class="chip chip-note">Access ended</span>
+          <button class="btn-quiet btn-sm ml-auto" type="button" @click="remove(p)">Remove</button>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-2 text-sm">
+          <label v-for="[key, label] in SWITCHES" :key="key" class="flex items-center gap-2.5 panel cursor-pointer">
+            <input type="checkbox" :checked="p[key]" @change="patch(p, { [key]: ($event.target as HTMLInputElement).checked })" />
+            {{ label }}
+          </label>
+        </div>
+        <label class="text-sm flex flex-wrap items-center gap-2">
+          Access ends
+          <input type="date" :value="p.expires_on ?? ''" @change="patch(p, ($event.target as HTMLInputElement).value ? { expires_on: ($event.target as HTMLInputElement).value } : { clear_expiry: true })" />
+          <span class="muted">(optional)</span>
         </label>
-      </div>
-      <label class="text-sm flex flex-wrap items-center gap-2">
-        Access ends
-        <input type="date" :value="p.expires_on ?? ''" @change="patch(p, ($event.target as HTMLInputElement).value ? { expires_on: ($event.target as HTMLInputElement).value } : { clear_expiry: true })" />
-        <span class="muted">(optional)</span>
-      </label>
-    </section>
-    <section class="card">
-      <h2>Visit log</h2>
-      <p v-if="!visits.length" class="muted text-sm mt-1">No visits yet.</p>
-      <table v-else class="w-full text-sm mt-2">
-        <tbody>
-          <tr v-for="(v, i) in visits" :key="i" class="border-t" style="border-color: var(--grid)">
-            <td class="py-1">{{ new Date(v.at).toLocaleString() }}</td>
-            <td class="py-1">{{ v.email }}</td>
-            <td class="py-1 muted">{{ v.page }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+      </section>
+      <section class="card">
+        <h2>Visit log</h2>
+        <p v-if="!visits.length" class="muted text-sm mt-1">No visits yet. When someone you share with opens a page, it shows here.</p>
+        <div v-else class="overflow-x-auto mt-2">
+          <table class="data">
+            <tbody>
+              <tr v-for="(v, i) in visits" :key="i">
+                <td class="whitespace-nowrap">{{ new Date(v.at).toLocaleString() }}</td>
+                <td class="break-all">{{ v.email }}</td>
+                <td class="muted">{{ v.page }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
   </div>
 </template>

@@ -2,7 +2,8 @@
 // A time-series line chart in plain SVG: one y-axis, 2px lines, a crosshair that snaps to the
 // nearest day with one tooltip for every series, a legend for 2+ series, optional dashed
 // markers (scoring config changes) and shaded reference bands, and a table view.
-import { computed, ref } from 'vue'
+// The SVG is drawn at the width it's shown at (measured), so axis text stays readable on phones.
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { num, shortDate } from '@/lib/format'
 import type { Point } from '@/types'
 
@@ -22,6 +23,8 @@ export interface Band {
 const props = withDefaults(
   defineProps<{
     title: string
+    subtitle?: string
+    empty?: string
     series: ChartSeries[]
     yMin?: number
     yMax?: number
@@ -34,8 +37,22 @@ const props = withDefaults(
   { unit: '', digits: 0, markers: () => [], bands: () => [], height: 220 },
 )
 
-const W = 800
-const PAD = { l: 44, r: 12, t: 12, b: 26 }
+const box = ref<HTMLElement | null>(null)
+const width = ref(640)
+const W = computed(() => Math.max(260, Math.round(width.value)))
+const PAD = { l: 38, r: 14, t: 12, b: 26 }
+let observer: ResizeObserver | null = null
+onMounted(() => {
+  if (!box.value) return
+  width.value = box.value.clientWidth || width.value
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(([e]) => {
+      if (e) width.value = e.contentRect.width
+    })
+    observer.observe(box.value)
+  }
+})
+onBeforeUnmount(() => observer?.disconnect())
 const showTable = ref(false)
 const hover = ref<number | null>(null)
 
@@ -60,7 +77,7 @@ const extent = computed(() => {
 const H = computed(() => props.height)
 function x(day: string) {
   const span = t1.value - t0.value || 1
-  return PAD.l + ((Date.parse(day) - t0.value) / span) * (W - PAD.l - PAD.r)
+  return PAD.l + ((Date.parse(day) - t0.value) / span) * (W.value - PAD.l - PAD.r)
 }
 function y(v: number) {
   const [lo, hi] = extent.value
@@ -89,18 +106,27 @@ function niceStep(raw: number) {
   const n = raw / p
   return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p
 }
+// Date labels evenly spaced in time (not by row), so irregular readings don't bunch them up.
 const xTicks = computed(() => {
   const list = days.value
   if (list.length < 2) return list
-  const n = 6
-  return Array.from({ length: n }, (_, i) => list[Math.round((i * (list.length - 1)) / (n - 1))]!)
+  const n = W.value < 480 ? 4 : 6
+  const out: string[] = []
+  for (let i = 0; i < n; i++) {
+    const t = t0.value + ((t1.value - t0.value) * i) / (n - 1)
+    const d = new Date(t).toISOString().slice(0, 10)
+    if (!out.includes(d)) out.push(d)
+  }
+  return out
 })
 
+// A single line gets its latest value written at its end.
+const last = computed(() => (props.series.length === 1 ? (props.series[0]!.points.at(-1) ?? null) : null))
 const lookup = computed(() => props.series.map((s) => new Map(s.points)))
 function onMove(ev: PointerEvent) {
   const svg = ev.currentTarget as SVGSVGElement
   const rect = svg.getBoundingClientRect()
-  const px = ((ev.clientX - rect.left) / rect.width) * W
+  const px = ((ev.clientX - rect.left) / rect.width) * W.value
   let best = 0
   let bestD = Infinity
   days.value.forEach((d, i) => {
@@ -113,27 +139,34 @@ function onMove(ev: PointerEvent) {
   hover.value = days.value.length ? best : null
 }
 const hoverDay = computed(() => (hover.value === null ? null : days.value[hover.value]!))
-const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W) * 100 : 0))
+const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W.value) * 100 : 0))
 </script>
 
 <template>
-  <figure class="card">
-    <figcaption class="flex items-baseline justify-between gap-2 mb-2">
-      <h2>{{ title }}</h2>
-      <button class="text-sm muted underline" type="button" @click="showTable = !showTable">
+  <figure class="card flex flex-col">
+    <figcaption class="flex items-start justify-between gap-3 mb-2">
+      <div class="min-w-0">
+        <h2 class="text-[1.05rem]!">{{ title }}</h2>
+        <p v-if="subtitle" class="text-sm muted">{{ subtitle }}</p>
+      </div>
+      <button v-if="days.length" class="btn-quiet btn-sm shrink-0" type="button" :aria-pressed="showTable" @click="showTable = !showTable">
         {{ showTable ? 'Chart' : 'Table' }}
       </button>
     </figcaption>
-    <div v-if="series.length > 1" class="flex flex-wrap gap-4 text-sm mb-1" aria-label="Legend">
+    <div v-if="series.length > 1 && days.length" class="flex flex-wrap gap-x-4 gap-y-1 text-sm mb-2" aria-label="Legend">
       <span v-for="s in series" :key="s.key" class="inline-flex items-center gap-1.5">
         <span class="inline-block w-4 h-[3px] rounded" :style="{ background: s.color }"></span>{{ s.label }}
       </span>
     </div>
-    <p v-if="!days.length" class="muted py-8 text-center">No data yet.</p>
+    <div ref="box" class="w-full">
+    <div v-if="!days.length" class="panel my-2 py-8! flex flex-col items-center gap-1 text-center">
+      <svg viewBox="0 0 24 24" class="w-6 h-6 muted" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M6 15l4-5 3 3 5-7" /></svg>
+      <p class="muted text-sm">{{ empty ?? 'No readings yet.' }}</p>
+    </div>
     <div v-else-if="!showTable" class="relative">
       <svg
         :viewBox="`0 0 ${W} ${H}`"
-        class="w-full h-auto touch-pan-y select-none"
+        class="block w-full h-auto touch-pan-y select-none"
         role="img"
         :aria-label="title"
         @pointermove="onMove"
@@ -155,17 +188,17 @@ const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W) * 1
           :x="W - PAD.r - 4"
           :y="y(Math.min(b.to, extent[1])) + 12"
           text-anchor="end"
-          font-size="11"
+          font-size="12"
           fill="var(--text-secondary)"
         >
           {{ b.label }}
         </text>
-        <g font-size="11" fill="var(--text-secondary)">
+        <g font-size="12" fill="var(--text-secondary)">
           <template v-for="t in ticks" :key="t">
             <line :x1="PAD.l" :x2="W - PAD.r" :y1="y(t)" :y2="y(t)" stroke="var(--grid)" stroke-width="1" />
             <text :x="PAD.l - 6" :y="y(t) + 4" text-anchor="end">{{ num(t, t % 1 ? 1 : 0) }}</text>
           </template>
-          <text v-for="d in xTicks" :key="d" :x="x(d)" :y="H - 6" text-anchor="middle">{{ shortDate(d) }}</text>
+          <text v-for="(d, i) in xTicks" :key="d" :x="x(d)" :y="H - 6" :text-anchor="i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'">{{ shortDate(d) }}</text>
         </g>
         <g v-for="m in markers" :key="m.day">
           <line
@@ -177,10 +210,10 @@ const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W) * 1
             stroke-dasharray="3 3"
             stroke-width="1"
           />
-          <text :x="x(m.day) + 3" :y="PAD.t + 10" font-size="11" fill="var(--text-secondary)">{{ m.label }}</text>
+          <text :x="x(m.day) + 3" :y="PAD.t + 10" font-size="12" fill="var(--text-secondary)">{{ m.label }}</text>
         </g>
         <g v-for="s in series" :key="s.key">
-          <path :d="path(s.points)" fill="none" :stroke="s.color" stroke-width="2" stroke-linejoin="round" />
+          <path :d="path(s.points)" fill="none" :stroke="s.color" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
           <template v-if="s.dots || s.points.length < 40">
             <circle
               v-for="[d, v] in s.points"
@@ -193,6 +226,22 @@ const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W) * 1
               stroke-width="2"
             />
           </template>
+        </g>
+        <g v-if="last && !hoverDay">
+          <circle :cx="x(last[0])" :cy="y(last[1])" r="4.5" :fill="series[0]!.color" stroke="var(--surface-1)" stroke-width="2" />
+          <text
+            :x="x(last[0]) - 2"
+            :y="y(last[1]) < PAD.t + 22 ? y(last[1]) + 20 : y(last[1]) - 10"
+            text-anchor="end"
+            font-size="12"
+            font-weight="700"
+            fill="var(--text-primary)"
+            paint-order="stroke"
+            stroke="var(--surface-1)"
+            stroke-width="4"
+          >
+            {{ num(last[1], digits) + unit }}
+          </text>
         </g>
         <g v-if="hoverDay">
           <line :x1="x(hoverDay)" :x2="x(hoverDay)" :y1="PAD.t" :y2="H - PAD.b" stroke="var(--text-secondary)" stroke-width="1" />
@@ -211,7 +260,7 @@ const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W) * 1
       </svg>
       <div
         v-if="hoverDay"
-        class="absolute top-0 pointer-events-none card !py-1.5 !px-2.5 text-sm shadow-sm"
+        class="absolute top-0 pointer-events-none card py-1.5! px-2.5! rounded-xl! text-sm"
         :style="{ left: `clamp(0px, calc(${tooltipLeft}% - 80px), calc(100% - 170px))`, width: '170px' }"
       >
         <div class="muted">{{ shortDate(hoverDay) }}</div>
@@ -222,23 +271,24 @@ const tooltipLeft = computed(() => (hoverDay.value ? (x(hoverDay.value) / W) * 1
         </div>
       </div>
     </div>
-    <div v-else class="max-h-72 overflow-auto text-sm">
-      <table class="w-full">
+    <div v-else class="max-h-72 overflow-auto">
+      <table class="data">
         <thead>
-          <tr class="text-left muted">
-            <th class="py-1">Day</th>
-            <th v-for="s in series" :key="s.key" class="py-1 text-right">{{ s.label }}</th>
+          <tr>
+            <th>Day</th>
+            <th v-for="s in series" :key="s.key" class="text-right">{{ s.label }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="d in [...days].reverse()" :key="d" class="border-t" style="border-color: var(--grid)">
-            <td class="py-1">{{ d }}</td>
-            <td v-for="(s, i) in series" :key="s.key" class="py-1 text-right tabular-nums">
+          <tr v-for="d in [...days].reverse()" :key="d">
+            <td>{{ shortDate(d) }}, {{ d.slice(0, 4) }}</td>
+            <td v-for="(s, i) in series" :key="s.key" class="text-right tabular-nums">
               {{ lookup[i]!.has(d) ? num(lookup[i]!.get(d)!, digits) : '–' }}
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
     </div>
   </figure>
 </template>
