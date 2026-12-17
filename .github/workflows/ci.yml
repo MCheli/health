@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  # Weekly rebuild on a freshly pulled base so OS security fixes land without a code change.
+  # Friday 08:00 UTC, so Saturday's security sweep sees the result.
+  schedule:
+    - cron: '0 8 * * 5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Jobs run on the self-hosted runners on the R630 (label r630). A pull request from a fork runs on
+# GitHub's runners instead, so an outside contributor's code never runs on the server
+# (MCheli/.github README, "Runs, permissions and cost"). All test data is synthetic.
+jobs:
+  backend:
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'r630' }}
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: health_test
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same uv as the Dockerfile. GitHub's runners have pipx; the self-hosted runner image doesn't,
+      # so there uv comes from its release tarball, checked against the published SHA-256.
+      - name: Install uv
+        run: |
+          if command -v pipx >/dev/null; then pipx install uv==0.13.17; exit 0; fi
+          curl -fsSLo "$RUNNER_TEMP/uv.tgz" https://github.com/astral-sh/uv/releases/download/0.13.17/uv-x86_64-unknown-linux-gnu.tar.gz
+          echo "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c  $RUNNER_TEMP/uv.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar xzf "$RUNNER_TEMP/uv.tgz" -C "$HOME/.local/bin" --strip-components=1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install backend deps
+        working-directory: backend
+        run: uv sync --frozen
+      - name: Lint
+        working-directory: backend
+        run: |
+          uv run --frozen ruff check .
+          uv run --frozen black --check .
+      - name: Vendored mcp_oauth is unedited
+        working-directory: backend
+        run: uv run --frozen python app/vendor/mcp_oauth/check_vendored.py --version 0.1.1
+      - name: Migrations match the models
+        working-directory: backend
+        env:
+          HEALTH_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5433/health_test
+        run: |
+          uv run --frozen alembic upgrade head
+          uv run --frozen alembic check
+          uv run --frozen alembic downgrade base
+      - name: Run tests
+        working-directory: backend
+        env:
+          HEALTH_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5433/health_test
+        run: uv run --frozen pytest --cov=app --cov-report=term-missing
+
+  frontend:
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'r630' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install pnpm
+        run: npm install -g "pnpm@$(node -p "require('./frontend/package.json').packageManager.split('@')[1]")" --no-audit --no-fund
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm lint
+        working-directory: frontend
+      - run: pnpm test
+        working-directory: frontend
+      - run: pnpm build
+        working-directory: frontend
+
+  docker:
+    runs-on: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-latest' || 'r630' }}
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          tags: ghcr.io/mcheli/health:ci-${{ github.sha }}
+          pull: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          load: true
+      - name: Smoke test the image (migrate, healthy, SPA, importer on synthetic data, no build tools)
+        env:
+          IMAGE: ghcr.io/mcheli/health:ci-${{ github.sha }}
+        run: |
+          docker network create smoke
+          docker run -d --name db --network smoke -e POSTGRES_PASSWORD=smoke -e POSTGRES_DB=health postgres:18.7
+          ENVS="-e HEALTH_DATABASE_URL=postgresql+asyncpg://postgres:smoke@db:5432/health -e HEALTH_JWT_SECRET=ci-smoke-secret-at-least-32-characters-long -e HEALTH_OWNER_EMAILS=owner@smoke.test -e HEALTH_PUBLIC_URL=https://health.smoke.test"
+          docker run -d --name app --network smoke -p 8000:8000 $ENVS "$IMAGE"
+          for _ in $(seq 1 60); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' app); [ "$s" = healthy ] && break; sleep 2
+          done
+          docker logs app
+          [ "$(docker inspect -f '{{.State.Health.Status}}' app)" = healthy ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/overview)" = 401 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/)" = 200 ]
+          [ "$(curl -s -o privacy.html -w '%{http_code}' http://127.0.0.1:8000/privacy)" = 200 ] && grep -q '<div id="app">' privacy.html
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp)" = 200 ]
+          # The importer runs from the same image (here on 30 days of synthetic dumps).
+          docker run --rm --network smoke $ENVS "$IMAGE" python -m app.seed --raw /tmp/raw --owner owner@smoke.test --days 30 --import | tail -1 | grep -q '"scored_days": 30'
+          docker run --rm --entrypoint sh "$IMAGE" -c '! command -v curl && ! command -v gcc && ! command -v node'
+          docker image inspect -f 'image size: {{.Size}} bytes' "$IMAGE"
+
+  # Publish only after every check above passed, and never for pull requests.
+  release:
+    needs: [backend, frontend, docker]
+    if: github.event_name == 'push' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      fresh-base: ${{ github.event_name == 'schedule' }}

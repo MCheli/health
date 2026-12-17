@@ -1,0 +1,31 @@
+# Security scans (MCheli standard): gitleaks, OSV-Scanner and Semgrep on every PR and push,
+# plus a weekly full scan (whole history, TruffleHog, published images).
+# Shared logic lives in MCheli/.github/.github/workflows/security.yml; see its README.
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "50 5 * * 6"   # weekly full scan, Saturday morning UTC (before the weekly security sweep)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read   # full mode scans this repo's own ghcr.io images
+
+# Only a PR's newer run cancels its older one. Runs on main (push, weekly, manual) each get
+# their own group, so a push never cancels a full scan and every pushed range gets scanned.
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  security:
+    uses: MCheli/.github/.github/workflows/security.yml@main
+    with:
+      full: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      runner: ${{ github.event.pull_request.head.repo.fork == true && 'ubuntu-slim' || 'r630' }}   # r630 = the R630; fork PRs on GitHub's runners
+      images: |
+        ghcr.io/mcheli/health:latest

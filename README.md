@@ -1,3 +1,99 @@
 # health
 
-A private, self-hosted health dashboard: two scores out of 100 (physical and mental) from Apple Health and daily-life signals. Code lands in the first pull request.
+A private, self-hosted health dashboard. It turns data a household already collects (Apple Health
+via Health Auto Export, plus a few daily-life signals) into **two scores out of 100, physical and
+mental**, and shows how they change over a long period. Google sign-in, an allowlist, per-person
+read-only sharing, and an MCP endpoint so Claude can write a nightly review.
+
+> The scores describe trends in the owner's own data. They are descriptive, **not a diagnosis
+> or medical advice**.
+
+**Public code, private data.** Everything in this repo is code, the scoring method, published
+reference ranges and synthetic test data. Real readings, scores, the owner's address and any
+personal goals live only in the app's database and the deployment's secrets.
+
+## What it does
+
+- **Importer** (`backend/app/importer`) reads one folder per day of raw dumps: Apple Health
+  `health.json`, and from the messaging, Home Assistant, screen-time, task and house-transcript
+  dumps **counts only** (people messaged, two-way conversations, share of messages sent, hours
+  away, minutes of speech...). Message text, other people's names, place names and transcript
+  text are read in memory to count and never stored. Apple's *State of Mind* is imported when it
+  appears in the export; until then the site says "No mood logged yet".
+- **Scoring** (`backend/app/scoring`): weighted components scored against published references
+  (ACE body-fat categories, Cooper Institute VO2 max norms, 2025 AHA/ACC blood pressure
+  categories, WHO activity guidelines, AASM sleep, WHO-5), with freshness decay so missing data
+  costs points:
+
+  ```
+  value = c × score + (1 − c) × floor,   c = 0.5 ^ (age_days / half_life_days)
+  ```
+
+  Coverage (weighted freshness) is shown beside every score. Soft parts (connection, home,
+  engagement) take an AI rating against a written rubric; the AI may move each total by at most
+  ±5 points, with its reason. The config is **versioned in the database**; the owner edits it on
+  the Settings page and history is recomputed under the new version (the chart marks the day).
+  `scoring/defaults.py` is the shipped default.
+- **Pages:** Home (both scores, 30-day change, 90-day trend, coverage, long chart), Physical,
+  Mental, Check-in (weekly WHO-5 and a "Log my mood" shortcut button), Day view, How the score
+  works, People (allowlist, four sharing switches per person, optional end date, visit log),
+  Settings, and a public `/privacy` page.
+- **MCP** at `/mcp` (owner only, its own OAuth 2.1 via the vendored
+  [mcp-oauth](https://github.com/MCheli/mcp-oauth)): `health_overview`, `health_day`,
+  `health_range`, `health_rubric`, `health_import_status`, `health_rate`, `health_review`,
+  `health_propose_config` (a proposal waits for the owner on the Settings page).
+
+## Stack
+
+FastAPI, SQLAlchemy 2 (async) + Alembic, Authlib (Google), Postgres 18; Vue 3 + Vite +
+TypeScript + Tailwind, charts in plain SVG. Python via uv, Node via pnpm. One container serves
+the API and the built frontend; the importer runs from the same image.
+
+## Run it locally
+
+```bash
+make setup      # uv sync + pnpm install
+cp .env.example .env
+make seed       # Postgres in Docker + 400 days of synthetic data for owner@example.com
+make dev        # API on :8001, Vite on :5173
+make test       # backend (pytest, Postgres in Docker) and frontend (Vitest)
+```
+
+Without Google credentials the sign-in button is hidden; for local poking, mint a session with
+`app.core.security.create_session_token` for the seeded owner.
+
+### Synthetic data
+
+`python -m app.seed --raw /tmp/synthetic-raw --owner owner@example.com --days 400 --import`
+writes a fake dump tree in the real layout (seeded random numbers around generic population
+values, people called "Synthetic Person N") and runs the real importer on it. Tests and CI use the
+same generator; no real day is ever copied into the repo.
+
+## Configuration (environment, `HEALTH_` prefix)
+
+| Variable | Meaning |
+|---|---|
+| `DATABASE_URL` | `postgresql+asyncpg://...` |
+| `JWT_SECRET` | session signing key, 32+ characters in production |
+| `OWNER_EMAILS` | Google addresses that own data here (set in the deployment, never in git) |
+| `GOOGLE_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | Google OAuth web client; `<origin>/api/auth/google/callback` |
+| `PUBLIC_URL` | public origin (MCP issuer) |
+| `COOKIE_SECURE`, `ENV=production`, `ALLOWED_ORIGINS`, `TIMEZONE` | the usual |
+| `IMPORT_RAW`, `IMPORT_OWNER`, `IMPORT_HA_PERSON`, `IMPORT_HA_EXCLUDE_PLACES`, `IMPORT_DAYS` | importer |
+
+Production refuses to start with the public defaults (dev JWT secret, default DB password,
+insecure cookies, no owner).
+
+## Credits
+
+WHO-5 Well-Being Index © World Health Organization, 1998, used under
+[CC BY-NC-SA 3.0 IGO](https://creativecommons.org/licenses/by-nc-sa/3.0/igo/) for personal,
+non-commercial use. The code is MIT licensed (`LICENSE`); the WHO-5 text keeps its own licence.
+
+## Related
+
+- [mcp-oauth](https://github.com/MCheli/mcp-oauth): the OAuth server the MCP endpoint vendors.
+- [knowledge](https://github.com/MCheli/knowledge) and [tasks](https://github.com/MCheli/tasks):
+  sibling apps built the same way.
+
+Built by [Mark Cheli](https://www.markcheli.com).
