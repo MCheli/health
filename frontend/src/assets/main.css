@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+/* Chart roles (dataviz reference palette: slot 1 blue = physical, slot 2 orange = mental). */
+:root {
+  color-scheme: light;
+  --surface-1: #ffffff;
+  --surface-2: #f6f7f9;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e6e6e6;
+  --series-physical: #257de0;
+  --series-mental: #f47230;
+  --band: #efefef;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-1: #191919;
+    --surface-2: #232323;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #333333;
+    --series-physical: #338ced;
+    --series-mental: #e76624;
+    --band: #2a2a2a;
+  }
+}
+
+body {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.card {
+  background: var(--surface-1);
+  border-radius: 0.75rem;
+  border: 1px solid var(--grid);
+  padding: 1rem 1.25rem;
+}
+.muted { color: var(--text-secondary); }
+.btn {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  border-radius: 0.5rem; padding: 0.45rem 0.9rem; font-weight: 600;
+  background: #1b64be; color: #fff;
+}
+.btn:disabled { opacity: 0.5; }
+.btn-quiet {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  border-radius: 0.5rem; padding: 0.4rem 0.8rem;
+  border: 1px solid var(--grid); background: var(--surface-1); color: var(--text-primary);
+}
+input, select, textarea {
+  border: 1px solid var(--grid); border-radius: 0.4rem; padding: 0.35rem 0.5rem;
+  background: var(--surface-1); color: var(--text-primary);
+}
+h1 { font-size: 1.5rem; font-weight: 700; }
+h2 { font-size: 1.1rem; font-weight: 650; }
+a.link { color: #1b64be; text-decoration: underline; }
