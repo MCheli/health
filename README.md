@@ -34,10 +34,17 @@ personal goals live only in the app's database and the deployment's secrets.
   ±5 points, with its reason. The config is **versioned in the database**; the owner edits it on
   the Settings page and history is recomputed under the new version (the chart marks the day).
   `scoring/defaults.py` is the shipped default.
-- **Pages:** Home (both scores, 30-day change, 90-day trend, coverage, long chart), Physical,
-  Mental, Check-in (weekly WHO-5 and a "Log my mood" shortcut button), Day view, How the score
-  works, People (allowlist, four sharing switches per person, optional end date, visit log),
-  Settings, and a public `/privacy` page.
+- **Pages:** Today (both scores as 0–100 rings, the 30-day change and 90-day trend in plain
+  words, how up to date the data is, the long chart), Physical, Mental, Check-in (weekly WHO-5
+  and a "Log my mood" shortcut button), Day by day, How it works, Sharing (allowlist, four
+  sharing switches per person, optional end date, visit log), Settings, and a public `/privacy`
+  page. Every score part has a one-line explanation (`frontend/src/lib/explain.ts`).
+- **Look:** a calm health journal: warm paper surfaces, light and dark mode, Fraunces for
+  headings and score numbers and Figtree for text (self-hosted from `@fontsource-variable`, SIL
+  OFL 1.1, licence texts in `frontend/public/fonts/`). The score colours (teal for physical, clay
+  for mental) pass colour-blind separation and contrast checks in both modes. Phone first, with a
+  favicon, apple-touch-icon and web manifest so it can live on a home screen; motion stops under
+  reduced-motion.
 - **MCP** at `/mcp` (owner only, its own OAuth 2.1 via the vendored
   [mcp-oauth](https://github.com/MCheli/mcp-oauth)): `health_overview`, `health_day`,
   `health_range`, `health_rubric`, `health_import_status`, `health_rate`, `health_review`,

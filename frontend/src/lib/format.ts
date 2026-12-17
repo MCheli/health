@@ -60,3 +60,43 @@ export const METRIC_LABELS: Record<string, string> = {
   tasks_created: 'Tasks added', tasks_completed: 'Tasks done', tasks_canceled: 'Tasks canceled', tasks_pushed: 'Tasks pushed',
   tasks_open_personal: 'Open personal tasks', speech_lines: 'Speech lines heard', speech_minutes: 'Minutes with speech',
 }
+
+/** Rounds to a whole number of points, never "−0". */
+function points(v: number): number {
+  return Math.round(Math.abs(v))
+}
+
+/** "Up 4 over 30 days", "Down 2 over 30 days", "Steady over 30 days". */
+export function changeWords(v: number | null | undefined, days = 30): string {
+  if (v === null || v === undefined) return `Not enough history for a ${days}-day change yet`
+  const n = points(v)
+  if (n === 0) return `Steady over ${days} days`
+  return `${v > 0 ? 'Up' : 'Down'} ${n} over ${days} days`
+}
+
+/** Direction of a change, for the arrow beside it. */
+export function direction(v: number | null | undefined): 'up' | 'down' | 'flat' | null {
+  if (v === null || v === undefined) return null
+  return points(v) === 0 ? 'flat' : v > 0 ? 'up' : 'down'
+}
+
+/** The 90-day trend in points per month, in words. */
+export function trendWords(perMonth: number | null | undefined): string {
+  if (perMonth === null || perMonth === undefined) return 'Not enough history for a trend yet'
+  const n = points(perMonth)
+  if (n === 0) return 'Holding steady lately (90 days)'
+  return `${perMonth > 0 ? 'Rising' : 'Easing'} about ${n} a month lately (90 days)`
+}
+
+/** "today", "yesterday", "5 days ago". */
+export function ageWords(days: number | null | undefined): string {
+  if (days === null || days === undefined) return 'never'
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  return `${days} days ago`
+}
+
+/** "Good morning" / "Good afternoon" / "Good evening" for a local hour. */
+export function greeting(hour = new Date().getHours()): string {
+  return hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+}

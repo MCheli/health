@@ -1,53 +1,75 @@
 <script setup lang="ts">
-// Component values as bars (0-100) with their weight, coverage and where the number came from.
-// Click a row for the inputs behind it.
-import { ref } from 'vue'
-import { num, pct } from '@/lib/format'
+// The parts of a score: one row each with a one-line explanation, its share of the score, a bar
+// for today's value and a note when its data is missing or old. Tap a row for the readings
+// behind it.
+import AppIcon from '@/components/AppIcon.vue'
+import { COMPONENT_ABOUT, SOURCE_WORDS } from '@/lib/explain'
+import { ageWords, num, pct } from '@/lib/format'
 import type { ComponentResult } from '@/types'
+import { ref } from 'vue'
 
-defineProps<{ components: ComponentResult[]; color: string }>()
+defineProps<{ components: ComponentResult[]; color: string; title?: string }>()
 const open = ref<string | null>(null)
-const SOURCE: Record<string, string> = { formula: 'formula', ai: 'AI rating', none: 'no data' }
+const STALE = 0.6
 </script>
 
 <template>
   <section class="card">
-    <h2 class="mb-3">Components today</h2>
-    <p v-if="!components.length" class="muted">No components yet.</p>
-    <ul class="flex flex-col gap-3">
-      <li v-for="c in components" :key="c.key">
-        <button type="button" class="w-full text-left" :aria-expanded="open === c.key" @click="open = open === c.key ? null : c.key">
-          <div class="flex items-baseline justify-between text-sm">
-            <span class="font-semibold">{{ c.label }} <span class="muted font-normal">· weight {{ c.weight }}</span></span>
-            <span class="tabular-nums"><strong>{{ num(c.value) }}</strong><span class="muted"> · coverage {{ pct(c.coverage * 100) }} · {{ SOURCE[c.source] ?? c.source }}</span></span>
-          </div>
-          <div class="h-2.5 mt-1 rounded" style="background: var(--band)">
-            <div class="h-2.5 rounded" :style="{ width: `${Math.max(2, c.value)}%`, background: color }"></div>
-          </div>
+    <h2>{{ title ?? 'What goes into it' }}</h2>
+    <p class="text-sm muted mt-1">Each part is scored 0–100 and counts for its share of the total. Tap one to see the readings behind it.</p>
+    <p v-if="!components.length" class="muted mt-4">No parts scored yet. They appear after the first nightly import.</p>
+    <ul class="flex flex-col mt-3">
+      <li v-for="c in components" :key="c.key" class="rule first:border-t-0">
+        <button
+          type="button"
+          class="w-full text-left py-3.5 flex flex-col gap-1.5 rounded-lg"
+          :aria-expanded="open === c.key"
+          :aria-controls="`part-${c.key}`"
+          @click="open = open === c.key ? null : c.key"
+        >
+          <span class="flex items-baseline gap-2">
+            <span class="font-semibold">{{ c.label }}</span>
+            <span class="chip">{{ num(c.weight) }}% of score</span>
+            <span class="ml-auto serif text-xl font-semibold tabular-nums">{{ c.source === 'none' ? '–' : num(c.value) }}</span>
+          </span>
+          <span v-if="COMPONENT_ABOUT[c.key]" class="text-sm muted">{{ COMPONENT_ABOUT[c.key] }}</span>
+          <span class="flex items-center gap-3">
+            <span class="h-2 flex-1 rounded-full overflow-hidden" style="background: var(--band)" aria-hidden="true">
+              <span class="block h-2 rounded-full" :style="{ width: `${Math.max(2, Math.min(100, c.value))}%`, background: color }"></span>
+            </span>
+            <AppIcon name="right" class="w-4 h-4 muted transition-transform" :class="open === c.key ? 'rotate-90' : ''" />
+          </span>
+          <span v-if="c.source === 'none'" class="chip chip-note self-start">No data yet: this part counts as low until readings arrive</span>
+          <span v-else-if="c.coverage < STALE" class="chip chip-note self-start">Data is getting old: that lowers this part until new readings arrive</span>
+          <span v-else-if="c.source === 'ai'" class="chip self-start">{{ SOURCE_WORDS.ai }}</span>
         </button>
-        <table v-if="open === c.key" class="w-full text-sm mt-2">
-          <thead>
-            <tr class="muted text-left">
-              <th class="font-normal">Input</th>
-              <th class="font-normal text-right">Measured</th>
-              <th class="font-normal text-right">Score</th>
-              <th class="font-normal text-right">Freshness</th>
-              <th class="font-normal text-right">Counts as</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="i in c.inputs" :key="i.key" class="border-t align-top" style="border-color: var(--grid)">
-              <td class="py-1 pr-2">
-                {{ i.label }}
-                <div class="muted text-xs">{{ i.reference }}<template v-if="i.note"> · {{ i.note }}</template></div>
-              </td>
-              <td class="py-1 text-right tabular-nums">{{ i.raw === null ? '–' : num(i.raw, 1) }}<template v-if="i.raw_2 !== null">/{{ num(i.raw_2, 0) }}</template></td>
-              <td class="py-1 text-right tabular-nums">{{ num(i.score) }}</td>
-              <td class="py-1 text-right tabular-nums">{{ pct(i.freshness * 100) }}<div v-if="i.age_days" class="muted text-xs">{{ i.age_days }} d old</div></td>
-              <td class="py-1 text-right tabular-nums">{{ num(i.value) }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-if="open === c.key" :id="`part-${c.key}`" class="panel mb-3 overflow-x-auto">
+          <table class="data">
+            <thead>
+              <tr>
+                <th>Reading</th>
+                <th class="text-right">Value</th>
+                <th class="text-right">Score</th>
+                <th class="text-right">Up to date</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="i in c.inputs" :key="i.key">
+                <td class="min-w-40">
+                  {{ i.label }}
+                  <div class="muted text-xs mt-0.5">{{ i.reference }}<template v-if="i.note"> · {{ i.note }}</template></div>
+                </td>
+                <td class="text-right tabular-nums whitespace-nowrap">{{ i.raw === null ? '–' : num(i.raw, 1) }}<template v-if="i.raw_2 !== null">/{{ num(i.raw_2, 0) }}</template></td>
+                <td class="text-right tabular-nums">{{ num(i.score) }}</td>
+                <td class="text-right tabular-nums whitespace-nowrap">
+                  {{ pct(i.freshness * 100) }}
+                  <div class="muted text-xs">{{ i.age_days === null ? 'no reading' : ageWords(i.age_days) }}</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="text-xs muted mt-2">“Up to date” fades as a reading gets older; an old or missing reading pulls the part toward a low floor.</p>
+        </div>
       </li>
     </ul>
   </section>

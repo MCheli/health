@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api } from '@/api'
+import AppIcon from '@/components/AppIcon.vue'
+import ErrorState from '@/components/ErrorState.vue'
+import LoadingCards from '@/components/LoadingCards.vue'
 
 interface Cfg {
   version: number
@@ -23,10 +26,16 @@ const note = ref('')
 const message = ref('')
 const error = ref('')
 const busy = ref(false)
+const loadError = ref('')
 
 async function load() {
-  data.value = await api<Settings>('/api/settings/config', { owner: false })
-  text.value = JSON.stringify(data.value.active.config, null, 2)
+  loadError.value = ''
+  try {
+    data.value = await api<Settings>('/api/settings/config', { owner: false })
+    text.value = JSON.stringify(data.value.active.config, null, 2)
+  } catch (e) {
+    loadError.value = (e as Error).message
+  }
 }
 onMounted(load)
 
@@ -62,45 +71,58 @@ async function decide(v: number, action: 'accept' | 'reject') {
 </script>
 
 <template>
-  <div v-if="data" class="flex flex-col gap-4">
-    <section class="card flex flex-col gap-2">
-      <h1>Settings: scoring config</h1>
-      <p class="muted text-sm">Weights, reference bands, half-lives, the AI adjustment limit and the rubrics. Saving makes a new version (with your note on why) and recomputes history under it; the chart marks the day. A personal goal, such as a target weight, goes in <code>weight_vs_target.score.target</code> and stays private to you.</p>
-      <p class="text-sm">Active: <strong>version {{ data.active.version }}</strong> · {{ data.active.note }}</p>
-    </section>
-    <section v-for="p in data.proposals" :key="p.version" class="card flex flex-col gap-2">
-      <h2>Proposal: version {{ p.version }} <span class="muted font-normal text-sm">from {{ p.created_by === 'mcp' ? 'Claude' : p.created_by }}</span></h2>
-      <p class="text-sm">{{ p.note }}</p>
-      <div class="flex gap-2">
-        <button class="btn" type="button" @click="decide(p.version, 'accept')">Accept and recompute</button>
-        <button class="btn-quiet" type="button" @click="decide(p.version, 'reject')">Reject</button>
-      </div>
-    </section>
-    <section class="card flex flex-col gap-2">
-      <label for="cfg" class="font-semibold">Config (JSON)</label>
-      <textarea id="cfg" v-model="text" rows="22" spellcheck="false" class="font-mono text-xs w-full"></textarea>
-      <label class="text-sm flex flex-col gap-1">Why this change
-        <input v-model="note" type="text" maxlength="2000" placeholder="e.g. weigh activity more for the winter" />
-      </label>
-      <div class="flex flex-wrap items-center gap-2">
-        <button class="btn" type="button" :disabled="busy || note.trim().length < 3" @click="save">Save as a new version</button>
-        <button class="btn-quiet" type="button" @click="loadDefault">Start from the default</button>
-        <span v-if="message" role="status">{{ message }}</span>
-        <span v-if="error" role="alert" style="color: #c62828">{{ error }}</span>
-      </div>
-    </section>
-    <section class="card">
-      <h2>History</h2>
-      <table class="w-full text-sm mt-2">
-        <tbody>
-          <tr v-for="h in data.history" :key="h.version" class="border-t" style="border-color: var(--grid)">
-            <td class="py-1">v{{ h.version }}</td>
-            <td class="py-1">{{ h.status }}</td>
-            <td class="py-1 muted">{{ new Date(h.created_at).toLocaleDateString() }}</td>
-            <td class="py-1">{{ h.note }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+  <div class="flex flex-col gap-4 md:gap-5">
+    <header>
+      <p class="eyebrow">For the owner</p>
+      <h1 class="mt-1">Scoring settings</h1>
+    </header>
+    <ErrorState v-if="loadError" :message="loadError" @retry="load" />
+    <LoadingCards v-else-if="!data" :blocks="2" />
+    <template v-else>
+      <section class="card flex flex-col gap-2">
+        <p class="muted text-sm">Weights, reference bands, half-lives, the AI nudge limit and the written guides. Saving makes a new version (with your note on why) and recomputes history under it; the chart marks the day. A personal goal, such as a target weight, goes in <code>weight_vs_target.score.target</code> and stays private to you.</p>
+        <p class="text-sm">In use now: <strong>version {{ data.active.version }}</strong><template v-if="data.active.note"> · {{ data.active.note }}</template></p>
+      </section>
+      <section v-for="p in data.proposals" :key="p.version" class="card flex flex-col gap-3" style="border-color: var(--accent)">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="chip chip-note">Waiting for you</span>
+          <h2>Proposed version {{ p.version }}</h2>
+          <span class="muted text-sm">from {{ p.created_by === 'mcp' ? 'Claude' : p.created_by }}</span>
+        </div>
+        <p>{{ p.note }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button class="btn" type="button" @click="decide(p.version, 'accept')">Accept and recompute</button>
+          <button class="btn-quiet" type="button" @click="decide(p.version, 'reject')">Reject</button>
+        </div>
+      </section>
+      <section class="card flex flex-col gap-3">
+        <label for="cfg"><h2>Edit the config</h2><span class="text-sm muted">JSON</span></label>
+        <textarea id="cfg" v-model="text" rows="22" spellcheck="false" class="font-mono text-xs! w-full"></textarea>
+        <label class="text-sm flex flex-col gap-1 font-semibold">Why this change
+          <input v-model="note" type="text" maxlength="2000" placeholder="e.g. weigh activity more for the winter" class="font-normal" />
+        </label>
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="btn" type="button" :disabled="busy || note.trim().length < 3" @click="save">{{ busy ? 'Saving…' : 'Save as a new version' }}</button>
+          <button class="btn-quiet" type="button" @click="loadDefault">Start from the default</button>
+        </div>
+        <p v-if="message" class="notice notice-calm" role="status"><AppIcon name="check" class="notice-icon" /><span>{{ message }}</span></p>
+        <p v-if="error" class="notice notice-error" role="alert"><AppIcon name="alert" class="notice-icon" /><span>{{ error }}</span></p>
+      </section>
+      <section class="card">
+        <h2>History</h2>
+        <div class="overflow-x-auto mt-2">
+          <table class="data">
+            <tbody>
+              <tr v-for="h in data.history" :key="h.version">
+                <td class="whitespace-nowrap font-semibold">v{{ h.version }}</td>
+                <td><span class="chip">{{ h.status }}</span></td>
+                <td class="muted whitespace-nowrap">{{ new Date(h.created_at).toLocaleDateString() }}</td>
+                <td>{{ h.note }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
   </div>
 </template>

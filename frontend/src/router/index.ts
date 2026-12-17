@@ -5,16 +5,16 @@ import { useSession } from '@/stores/session'
 const PUBLIC = new Set(['login', 'privacy'])
 
 export const routes = [
-  { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
-  { path: '/physical', name: 'physical', component: () => import('@/views/PhysicalView.vue') },
-  { path: '/mental', name: 'mental', component: () => import('@/views/MentalView.vue') },
-  { path: '/check-in', name: 'checkin', component: () => import('@/views/CheckInView.vue'), meta: { owner: true } },
-  { path: '/day/:day?', name: 'day', component: () => import('@/views/DayView.vue') },
-  { path: '/how', name: 'how', component: () => import('@/views/MethodView.vue') },
-  { path: '/people', name: 'people', component: () => import('@/views/PeopleView.vue'), meta: { owner: true } },
-  { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue'), meta: { owner: true } },
-  { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
-  { path: '/privacy', name: 'privacy', component: () => import('@/views/PrivacyView.vue') },
+  { path: '/', name: 'home', component: () => import('@/views/HomeView.vue'), meta: { title: 'Today' } },
+  { path: '/physical', name: 'physical', component: () => import('@/views/PhysicalView.vue'), meta: { title: 'Physical' } },
+  { path: '/mental', name: 'mental', component: () => import('@/views/MentalView.vue'), meta: { title: 'Mental' } },
+  { path: '/check-in', name: 'checkin', component: () => import('@/views/CheckInView.vue'), meta: { owner: true, title: 'Check-in' } },
+  { path: '/day/:day?', name: 'day', component: () => import('@/views/DayView.vue'), meta: { title: 'Day by day' } },
+  { path: '/how', name: 'how', component: () => import('@/views/MethodView.vue'), meta: { title: 'How it works' } },
+  { path: '/people', name: 'people', component: () => import('@/views/PeopleView.vue'), meta: { owner: true, title: 'Sharing' } },
+  { path: '/settings', name: 'settings', component: () => import('@/views/SettingsView.vue'), meta: { owner: true, title: 'Settings' } },
+  { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { title: 'Sign in' } },
+  { path: '/privacy', name: 'privacy', component: () => import('@/views/PrivacyView.vue'), meta: { title: 'Privacy policy' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 
@@ -27,6 +27,11 @@ router.beforeEach(async (to) => {
   if (!session.me) return { name: 'login', query: session.denied ? { error: 'not_allowed' } : {} }
   if (to.meta.owner && !session.me.is_owner) return { name: 'home' }
   return true
+})
+
+router.afterEach((to) => {
+  const title = typeof to.meta.title === 'string' ? to.meta.title : ''
+  document.title = title ? `${title} · Health` : 'Health'
 })
 
 export default router
