@@ -19,7 +19,9 @@ personal goals live only in the app's database and the deployment's secrets.
   dumps **counts only** (people messaged, two-way conversations, share of messages sent, hours
   away, minutes of speech...). Message text, other people's names, place names and transcript
   text are read in memory to count and never stored. Apple's *State of Mind* is imported when it
-  appears in the export; until then the site says "No mood logged yet".
+  appears in the export; until then the site says "No mood logged yet". The chore tracker's
+  daily camera pass rates each room's tidiness 0–100 (`home-tidiness.json`); the importer stores
+  the average as the day's Home rating, with only "N rooms rated" as evidence.
 - **Scoring** (`backend/app/scoring`): weighted components scored against published references
   (ACE body-fat categories, Cooper Institute VO2 max norms, 2025 AHA/ACC blood pressure
   categories, WHO activity guidelines, AASM sleep, WHO-5), with freshness decay so missing data

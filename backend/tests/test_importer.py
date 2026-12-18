@@ -172,3 +172,88 @@ async def test_reimport_is_idempotent(db, seeded):
     )
     assert await db.scalar(select(func.count()).select_from(BloodPressureReading)) == bp_before
     assert await db.scalar(select(func.count()).select_from(MoodEntry)) == moods_before
+
+
+# ------------------------------------------------------------------ home tidiness (chore tracker)
+
+TIDY = {
+    "machine": "mac-mini",
+    "source": "chore-tracker",
+    "date": "2026-05-04",
+    "rubric_version": "home-v1",
+    "rooms": [
+        {"room": "kitchen", "rating": 60, "reason": "synthetic reason one"},
+        {"room": "office", "rating": 85, "reason": "synthetic reason two"},
+        {"room": "bedroom", "rating": 70.0, "reason": "synthetic reason three"},
+    ],
+    "average": 71.7,
+}
+
+
+def test_home_tidiness_is_the_mean_of_valid_rooms():
+    r = readers.read_home_tidiness(TIDY)
+    assert r is not None
+    assert r.value == pytest.approx(215 / 3) and r.rooms == 3 and r.rubric_version == "home-v1"
+    messy = {"rooms": [{"rating": 40}, {"rating": 120}, {"rating": True}, {"rating": "x"}, "room", {"rating": 0}]}
+    r = readers.read_home_tidiness(messy)
+    assert r is not None and r.value == 20.0 and r.rooms == 2 and r.rubric_version == ""
+
+
+def test_home_tidiness_without_valid_rooms_is_none():
+    assert readers.read_home_tidiness({}) is None
+    assert readers.read_home_tidiness({"rooms": [{"room": "kitchen", "rating": -5}]}) is None
+
+
+def _scores(detail):
+    scores_ = detail.get("scores", detail)
+    return list(scores_.values()) if isinstance(scores_, dict) else scores_
+
+
+def _tidy_tree(root, day, data, manifest_status="ok"):
+    import json
+
+    mini = root / "mac-mini" / f"{day.year}" / day.isoformat()
+    mini.mkdir(parents=True)
+    (mini / "home-tidiness.json").write_text(json.dumps(data))
+    (mini / "manifest.json").write_text(json.dumps({"sources": {"home-tidiness": {"status": manifest_status}}}))
+
+
+async def test_import_stores_tidiness_as_the_home_rating(db, tmp_path):
+    from app.importer import ImportOptions, owner_user, run_import
+    from app.models import AIRating
+
+    _tidy_tree(tmp_path, DAY, TIDY)
+    opts = ImportOptions(raw=tmp_path, owner_email="owner@example.com", since=DAY, until=DAY)
+    _run, stats = await run_import(db, opts, DAY)
+    owner = await owner_user(db, "owner@example.com")
+    rows = (await db.scalars(select(AIRating).where(AIRating.owner_id == owner.id))).all()
+    assert len(rows) == 1
+    r = rows[0]
+    assert (r.day, r.component, r.model, r.rubric_version) == (DAY, "home", "chore-tracker", "home-v1")
+    assert r.value == pytest.approx(71.7, abs=0.05)
+    assert r.evidence == "3 rooms rated"  # counts only: no room names, no reasons
+    assert stats.ai_ratings == 1 and stats.sources["chore-tracker"] == 1
+
+    # The day's mental score now has a fresh Home > tidiness input from the rating.
+    score = await db.scalar(select(DailyScore).where(DailyScore.owner_id == owner.id, DailyScore.day == DAY))
+    mental = next(s for s in _scores(score.detail) if s["key"] == "mental")
+    home = next(c for c in mental["components"] if c["key"] == "home")
+    tidiness = next(i for i in home["inputs"] if i["key"] == "tidiness")
+    assert tidiness["raw"] == pytest.approx(71.7, abs=0.05) and tidiness["last_day"] == DAY.isoformat()
+
+    # Re-import with a newer file for the same day replaces the rating instead of adding one.
+    _tidy_tree(tmp_path / "again", DAY, {**TIDY, "rooms": TIDY["rooms"][:1]})
+    await run_import(db, ImportOptions(raw=tmp_path / "again", owner_email=owner.email, since=DAY, until=DAY), DAY)
+    fresh = select(AIRating).where(AIRating.owner_id == owner.id).execution_options(populate_existing=True)
+    rows = (await db.scalars(fresh)).all()
+    assert [(r.value, r.evidence) for r in rows] == [(60.0, "1 room rated")]
+
+
+async def test_import_skips_tidiness_when_the_source_failed(db, tmp_path):
+    from app.importer import ImportOptions, owner_user, run_import
+    from app.models import AIRating
+
+    _tidy_tree(tmp_path, DAY, TIDY, manifest_status="error")
+    await run_import(db, ImportOptions(raw=tmp_path, owner_email="owner@example.com", since=DAY, until=DAY), DAY)
+    owner = await owner_user(db, "owner@example.com")
+    assert await db.scalar(select(func.count()).select_from(AIRating).where(AIRating.owner_id == owner.id)) == 0
