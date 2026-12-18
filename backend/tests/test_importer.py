@@ -244,7 +244,8 @@ async def test_import_stores_tidiness_as_the_home_rating(db, tmp_path):
     # Re-import with a newer file for the same day replaces the rating instead of adding one.
     _tidy_tree(tmp_path / "again", DAY, {**TIDY, "rooms": TIDY["rooms"][:1]})
     await run_import(db, ImportOptions(raw=tmp_path / "again", owner_email=owner.email, since=DAY, until=DAY), DAY)
-    rows = (await db.scalars(select(AIRating).where(AIRating.owner_id == owner.id))).all()
+    fresh = select(AIRating).where(AIRating.owner_id == owner.id).execution_options(populate_existing=True)
+    rows = (await db.scalars(fresh)).all()
     assert [(r.value, r.evidence) for r in rows] == [(60.0, "1 room rated")]
 
 
