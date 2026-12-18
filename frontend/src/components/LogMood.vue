@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// "Log my mood": runs a one-step iPhone shortcut that opens Mindfulness (or Health), where
-// Apple's State of Mind is logged. Apple has no web link to that screen and a website can't
-// write to Apple Health, so this is the shortest path. The button shows on phones only.
+// "Log my mood": runs a one-step iPhone shortcut that opens Health, where Apple's State of
+// Mind is logged (iPhone has no Mindfulness app; that one is on Apple Watch). Apple has no web
+// link to that screen and a website can't write to Apple Health, so this is the shortest path.
+// The button shows on phones only.
 import AppIcon from '@/components/AppIcon.vue'
 
 withDefaults(defineProps<{ logged?: boolean }>(), { logged: true })
@@ -31,10 +32,12 @@ const isPhone = /iPhone|iPod|Android/i.test(navigator.userAgent) || window.match
       </summary>
       <ol class="list-decimal ml-5 mt-2 flex flex-col gap-1">
         <li>Open the Shortcuts app and make a new shortcut named <strong>Log my mood</strong>.</li>
-        <li>Give it one action: <strong>Open App</strong> &gt; <strong>Mindfulness</strong> (or <strong>Health</strong>).</li>
-        <li>The button above then runs it and lands you one or two taps from State of Mind. iOS may ask once to allow opening Shortcuts.</li>
+        <li>Give it one action: <strong>Open App</strong> &gt; <strong>Health</strong>.</li>
+        <li>In Health, go to <strong>Browse</strong> &gt; <strong>Mental Wellbeing</strong> &gt; <strong>State of Mind</strong> and tap <strong>Log</strong>.</li>
+        <li>The button above then runs the shortcut for you. iOS may ask once to allow opening Shortcuts.</li>
       </ol>
-      <p class="muted mt-2">Your Apple Watch can also remind you daily (Mindfulness app settings).</p>
+      <p class="muted mt-2">Tip: pin State of Mind to your Health Summary (Summary &gt; Edit next to Pinned) so it’s one tap away.</p>
+      <p class="muted mt-1">Health can also remind you daily (State of Mind &gt; Options at the bottom).</p>
     </details>
   </section>
 </template>
