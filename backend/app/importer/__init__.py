@@ -22,11 +22,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.importer import readers
-from app.models import BloodPressureReading, DailyMetric, ImportRun, MoodEntry, User, utcnow
+from app.models import AIRating, BloodPressureReading, DailyMetric, ImportRun, MoodEntry, User, utcnow
 from app.services import scores
 from app.services.access import normalize_email
 
 logger = logging.getLogger("health.importer")
+
+# The chore tracker's daily camera pass rates each room; its average is the Home AI rating.
+TIDINESS_COMPONENT = "home"
+TIDINESS_SOURCE = "chore-tracker"  # stored as the rating's model, shown as its source
 
 
 @dataclass
@@ -47,6 +51,7 @@ class ImportStats:
     metric_rows: int = 0
     bp_readings: int = 0
     mood_entries: int = 0
+    ai_ratings: int = 0
     sources: dict[str, int] = field(default_factory=dict)
     metrics_with_data: set[str] = field(default_factory=set)
 
@@ -57,6 +62,7 @@ class ImportStats:
             "metric_rows": self.metric_rows,
             "bp_readings": self.bp_readings,
             "mood_entries": self.mood_entries,
+            "ai_ratings": self.ai_ratings,
             "days_by_source": dict(sorted(self.sources.items())),
             "metrics_with_data": len(self.metrics_with_data),
         }
@@ -130,6 +136,28 @@ async def _replace_metrics(
     stats.metrics_with_data.update(metrics)
 
 
+async def _store_tidiness(
+    db: AsyncSession, owner_id: uuid.UUID, day: date, rating: readers.TidinessRating, stats: ImportStats
+) -> None:
+    """Upsert the day's Home rating from the chore tracker. Evidence is the room count only."""
+    stmt = insert(AIRating).values(
+        owner_id=owner_id,
+        day=day,
+        component=TIDINESS_COMPONENT,
+        value=round(rating.value, 1),
+        evidence=f"{rating.rooms} room{'s' if rating.rooms != 1 else ''} rated",
+        rubric_version=rating.rubric_version,
+        model=TIDINESS_SOURCE,
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[AIRating.owner_id, AIRating.day, AIRating.component],
+        set_={k: stmt.excluded[k] for k in ("value", "evidence", "rubric_version", "model")},
+    )
+    await db.execute(stmt)
+    stats.ai_ratings += 1
+    stats.sources[TIDINESS_SOURCE] = stats.sources.get(TIDINESS_SOURCE, 0) + 1
+
+
 async def import_day(db: AsyncSession, owner_id: uuid.UUID, day: date, opts: ImportOptions, stats: ImportStats) -> None:
     tz = ZoneInfo(opts.timezone)
     raw = opts.raw
@@ -184,6 +212,9 @@ async def import_day(db: AsyncSession, owner_id: uuid.UUID, day: date, opts: Imp
         await _replace_metrics(db, owner_id, day, "app_usage", readers.read_app_usage(data), stats)
     if source_ok(manifest, "tasks") and (data := _load_json(mini / "tasks.json")) is not None:
         await _replace_metrics(db, owner_id, day, "tasks", readers.read_tasks(data), stats)
+    if source_ok(manifest, "home-tidiness") and (data := _load_json(mini / "home-tidiness.json")) is not None:
+        if (rating := readers.read_home_tidiness(data)) is not None:
+            await _store_tidiness(db, owner_id, day, rating, stats)
 
     transcript = raw / "house-transcripts" / f"{day.year:04d}" / f"{day.isoformat()}.md"
     try:

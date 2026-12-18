@@ -4,7 +4,7 @@ Privacy rule for everything here: return numbers only. Message text, contact and
 transcript text and place names are read in memory to count and are never returned.
 
 Raw layout (see the dump READMEs): <raw>/iphone-health/YYYY/YYYY-MM-DD/health.json,
-<raw>/mac-mini/YYYY/YYYY-MM-DD/{imessage,home-assistant,app-usage,tasks}.json and
+<raw>/mac-mini/YYYY/YYYY-MM-DD/{imessage,home-assistant,app-usage,tasks,home-tidiness}.json and
 <raw>/house-transcripts/YYYY/YYYY-MM-DD.md.
 """
 
@@ -39,6 +39,13 @@ class Mood:
     valence: float
     labels: list[str]
     associations: list[str]
+
+
+@dataclass
+class TidinessRating:
+    value: float  # mean of the room ratings, 0-100
+    rooms: int
+    rubric_version: str
 
 
 @dataclass
@@ -281,6 +288,22 @@ def read_tasks(data: Mapping) -> dict[str, float]:
     if isinstance(open_.get("personal"), int | float):
         out["tasks_open_personal"] = float(open_["personal"])
     return out
+
+
+def read_home_tidiness(data: Mapping) -> TidinessRating | None:
+    """The chore tracker's room ratings (mac-mini `home-tidiness.json`): the mean of the valid room
+    ratings (0-100) and how many rooms were rated. Room names and reasons are not returned."""
+    ratings = []
+    for r in data.get("rooms") or []:
+        if not isinstance(r, Mapping):
+            continue
+        v = _num(r.get("rating"))
+        if v is not None and 0.0 <= v <= 100.0:
+            ratings.append(v)
+    if not ratings:
+        return None
+    version = data.get("rubric_version")
+    return TidinessRating(sum(ratings) / len(ratings), len(ratings), str(version)[:32] if version else "")
 
 
 def read_transcript(text: str) -> dict[str, float]:
