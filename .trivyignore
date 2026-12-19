@@ -6,7 +6,7 @@
 # the image this repo ships (checked 2026-12-17 by building the image and scanning it with
 # Trivy, HIGH/CRITICAL, fixable only: 0 findings):
 #
-# - tar (npm's bundled copy in node:26.15.0-alpine): Node is only the frontend build stage; the
+# - tar (npm's bundled copy in node:26 alpine base): Node is only the frontend build stage; the
 #   runtime image has no Node or npm. Expires so a newer node:26 base gets rechecked.
 # - passwd and login.defs (python:3.15.3-slim, Debian 1:4.17.4-2): the runtime stage runs
 #   `apt-get upgrade`, which installs the fixed 1:4.17.5-0+deb13u1 (dpkg-query in the image).

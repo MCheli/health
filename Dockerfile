@@ -1,20 +1,21 @@
 # syntax=docker/dockerfile:1.7
-# Versions and digests looked up at the source on 2026-12-17: node 26.15.0 (current LTS,
-# nodejs.org/dist/index.json), pnpm 12.29.0 (npm registry), python 3.15.3 (python.org, current
-# stable), uv 0.13.17 (PyPI). Digests from Docker Hub / ghcr.io manifests.
+# Versions and digests looked up at the source on 2026-12-17: pnpm 12.29.0 (npm registry),
+# python 3.15.3 (python.org, current stable), uv 0.13.17 (PyPI). Node 26.15.1 (current LTS,
+# nodejs.org/dist/index.json) and both base-image digests refreshed 2026-12-19. Digests from
+# Docker Hub / ghcr.io manifests.
 
 # ---- Stage 1: build the Vue frontend ----
-FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS frontend-build
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-build
 WORKDIR /app/frontend
 # pnpm only in this stage (package.json's packageManager version); the runtime has no Node.
 RUN npm install -g pnpm@12.29.0 --no-audit --no-fund
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
 # ---- Stage 2: Python dependencies (build toolchain lives here only) ----
-FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS python-deps
+FROM python:3.15.3-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS python-deps
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -30,7 +31,7 @@ RUN --mount=from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af
 
 # ---- Stage 3: runtime (no compiler, no curl, no Node) ----
 # Same tag and digest as python-deps; bump them together.
-FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS runtime
+FROM python:3.15.3-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH=/opt/venv/bin:$PATH

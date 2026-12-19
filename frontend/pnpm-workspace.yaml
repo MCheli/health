@@ -1,0 +1,6 @@
+# pnpm settings (pnpm no longer reads the "pnpm" field in package.json).
+# Overrides lift transitive dev-tool dependencies (js-beautify, editorconfig) to patched
+# releases. Remove an entry once its parents require the patched range themselves.
+overrides:
+  "glob@>=13.0.5 <14.0.6": "^14.0.6"
+  "minimatch@>=7.0.0 <11.0.8": "^11.0.8"
