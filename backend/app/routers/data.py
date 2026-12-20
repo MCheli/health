@@ -47,9 +47,12 @@ MENTAL_METRICS = {
     "late_screen_min", "tasks_created", "tasks_completed", "tasks_canceled", "tasks_pushed",
     "tasks_open_personal", "daylight_min", "steps", "first_movement_min", "outing_hours", "outside_min",
     "outside_daylight_min", "outside_walk_min", "outside_home_min", "outside_workout_min", "in_bed_hours",
-    "bedtime_min", "wake_min",
+    "bedtime_min", "wake_min", "chores_open", "chores_oldest_days",
+    "chores_waiting_days",
 }  # fmt: skip
-OWNER_ONLY_METRICS = {"speech_lines", "speech_minutes", "named_place_hours"}
+OWNER_ONLY_METRICS = {
+    "speech_lines", "speech_minutes", "named_place_hours", "chores_open", "chores_oldest_days", "chores_waiting_days",
+}  # fmt: skip
 
 
 def _score_block(history: list[DailyScore], key: str, day: date) -> dict | None:
@@ -93,7 +96,9 @@ def _filter_detail(detail: dict, access: Access) -> dict:
         elif not access.is_self:
             for comp in scores["mental"].get("components", []):
                 comp["inputs"] = [
-                    i for i in comp.get("inputs", []) if not i["key"].startswith(("ai_", "tidiness", "places"))
+                    i
+                    for i in comp.get("inputs", [])
+                    if not i["key"].startswith(("ai_", "tidiness", "places", "open_chores", "chore_days"))
                 ]
     return detail
 

@@ -15,7 +15,7 @@ export const COMPONENT_ABOUT: Record<string, string> = {
   self_report: 'Your own answers: State of Mind entries and the weekly WHO-5 check-in.',
   connection: 'Contact with friends and family, counted from messages and visits (never their content).',
   outdoors: 'Daylight, time away from home and steps outside.',
-  home: 'How the home is keeping up: tidiness and tasks done against tasks added.',
+  home: 'How the home is keeping up: the messier rooms in the daily camera pass and the backlog of chores it has open: how many and how long they have waited.',
   rhythm: 'A steady day: regular mornings, little late-night screen time and enough sleep.',
   engagement: 'Projects, hobbies and learning, and the tone of the day, rated by AI against a written guide.',
 }

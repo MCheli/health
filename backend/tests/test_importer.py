@@ -196,13 +196,38 @@ TIDY = {
 }
 
 
-def test_home_tidiness_is_the_mean_of_valid_rooms():
-    r = readers.read_home_tidiness(TIDY)
+def test_home_tidiness_is_the_mean_of_the_messier_half():
+    r = readers.read_home_tidiness(TIDY)  # 60, 70, 85 -> the two lowest
     assert r is not None
-    assert r.value == pytest.approx(215 / 3) and r.rooms == 3 and r.rubric_version == "home-v1"
+    assert r.value == pytest.approx(65) and (r.rooms, r.counted) == (3, 2) and r.rubric_version == "home-v1"
     messy = {"rooms": [{"rating": 40}, {"rating": 120}, {"rating": True}, {"rating": "x"}, "room", {"rating": 0}]}
-    r = readers.read_home_tidiness(messy)
-    assert r is not None and r.value == 20.0 and r.rooms == 2 and r.rubric_version == ""
+    r = readers.read_home_tidiness(messy)  # valid: 40, 0 -> the lower one
+    assert r is not None and r.value == 0.0 and (r.rooms, r.counted) == (2, 1) and r.rubric_version == ""
+
+
+@pytest.mark.parametrize(
+    "ratings, expected",
+    [
+        ([65, 25, 35, 95], 30.0),  # 4 rooms: the two lowest; a clean room can't offset two messy ones
+        ([50], 50.0),
+        ([80, 20, 50], 35.0),  # 3 rooms: the lower two
+        ([10, 20, 30, 40, 50], 20.0),  # 5 rooms: the lower three
+    ],
+)
+def test_messier_half(ratings, expected):
+    data = {"rooms": [{"room": f"r{i}", "rating": v} for i, v in enumerate(ratings)]}
+    assert readers.read_home_tidiness(data).value == pytest.approx(expected)
+
+
+def test_chore_backlog_metrics():
+    assert readers.read_chore_backlog({"open_chores": 3, "oldest_open_chore_days": 41, "chore_days_waiting": 89}) == {
+        "chores_open": 3.0,
+        "chores_oldest_days": 41.0,
+        "chores_waiting_days": 89.0,
+    }
+    assert readers.read_chore_backlog({"open_chores": 0}) == {"chores_open": 0.0}
+    assert readers.read_chore_backlog(TIDY) == {}  # home-v1 file: unknown, not zero
+    assert readers.read_chore_backlog({"open_chores": True, "oldest_open_chore_days": -1}) == {}
 
 
 def test_home_tidiness_without_valid_rooms_is_none():
@@ -236,8 +261,8 @@ async def test_import_stores_tidiness_as_the_home_rating(db, tmp_path):
     assert len(rows) == 1
     r = rows[0]
     assert (r.day, r.component, r.model, r.rubric_version) == (DAY, "home", "chore-tracker", "home-v1")
-    assert r.value == pytest.approx(71.7, abs=0.05)
-    assert r.evidence == "3 rooms rated"  # counts only: no room names, no reasons
+    assert r.value == pytest.approx(65.0)
+    assert r.evidence == "3 rooms rated; mean of the messier 2"  # counts only: no room names, no reasons
     assert stats.ai_ratings == 1 and stats.sources["chore-tracker"] == 1
 
     # The day's mental score now has a fresh Home > tidiness input from the rating.
@@ -245,14 +270,52 @@ async def test_import_stores_tidiness_as_the_home_rating(db, tmp_path):
     mental = next(s for s in _scores(score.detail) if s["key"] == "mental")
     home = next(c for c in mental["components"] if c["key"] == "home")
     tidiness = next(i for i in home["inputs"] if i["key"] == "tidiness")
-    assert tidiness["raw"] == pytest.approx(71.7, abs=0.05) and tidiness["last_day"] == DAY.isoformat()
+    assert tidiness["raw"] == pytest.approx(65.0) and tidiness["last_day"] == DAY.isoformat()
 
     # Re-import with a newer file for the same day replaces the rating instead of adding one.
     _tidy_tree(tmp_path / "again", DAY, {**TIDY, "rooms": TIDY["rooms"][:1]})
     await run_import(db, ImportOptions(raw=tmp_path / "again", owner_email=owner.email, since=DAY, until=DAY), DAY)
     fresh = select(AIRating).where(AIRating.owner_id == owner.id).execution_options(populate_existing=True)
     rows = (await db.scalars(fresh)).all()
-    assert [(r.value, r.evidence) for r in rows] == [(60.0, "1 room rated")]
+    assert [(r.value, r.evidence) for r in rows] == [(60.0, "1 room rated; mean of the messier 1")]
+
+
+async def test_import_stores_the_open_chores_and_scores_home_from_them(db, tmp_path):
+    from app.importer import ImportOptions, owner_user, run_import
+
+    data = {
+        **TIDY,
+        "rubric_version": "home-v2",
+        "open_chores": 3,
+        "oldest_open_chore_days": 41,
+        "chore_days_waiting": 89,
+    }
+    _tidy_tree(tmp_path, DAY, data)
+    await run_import(db, ImportOptions(raw=tmp_path, owner_email="owner@example.com", since=DAY, until=DAY), DAY)
+    owner = await owner_user(db, "owner@example.com")
+    rows = await db.execute(
+        select(DailyMetric.metric, DailyMetric.value, DailyMetric.source).where(
+            DailyMetric.owner_id == owner.id, DailyMetric.day == DAY, DailyMetric.metric.like("chores_%")
+        )
+    )
+    assert sorted(rows.all()) == [
+        ("chores_oldest_days", 41.0, "chore_tracker"),
+        ("chores_open", 3.0, "chore_tracker"),
+        ("chores_waiting_days", 89.0, "chore_tracker"),
+    ]
+    score = await db.scalar(select(DailyScore).where(DailyScore.owner_id == owner.id, DailyScore.day == DAY))
+    mental = next(s for s in _scores(score.detail) if s["key"] == "mental")
+    home = next(c for c in mental["components"] if c["key"] == "home")
+    assert {i["key"]: i["score"] for i in home["inputs"]} == {"tidiness": 65.0, "open_chores": 20.0, "chore_days": 0.0}
+    assert home["value"] == pytest.approx(0.7 * 65 + 0.15 * 20, abs=0.1)
+
+    # A later file without the fields (chore tracker couldn't read Tasks) clears them, not zero.
+    _tidy_tree(tmp_path / "again", DAY, TIDY)
+    await run_import(db, ImportOptions(raw=tmp_path / "again", owner_email=owner.email, since=DAY, until=DAY), DAY)
+    left = await db.scalar(
+        select(DailyMetric.metric).where(DailyMetric.owner_id == owner.id, DailyMetric.metric == "chores_open")
+    )
+    assert left is None
 
 
 async def test_import_skips_tidiness_when_the_source_failed(db, tmp_path):

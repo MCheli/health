@@ -28,9 +28,11 @@ from app.services.access import normalize_email
 
 logger = logging.getLogger("health.importer")
 
-# The chore tracker's daily camera pass rates each room; its average is the Home AI rating.
+# The chore tracker's daily camera pass rates each room; the mean of the messier half of the rooms is
+# the Home AI rating. Its open camera chores are a daily metric (chores_open, chores_oldest_days).
 TIDINESS_COMPONENT = "home"
 TIDINESS_SOURCE = "chore-tracker"  # stored as the rating's model, shown as its source
+CHORES_SOURCE = "chore_tracker"  # daily_metrics source of the open chore counts
 
 
 @dataclass
@@ -145,13 +147,13 @@ async def _replace_metrics(
 async def _store_tidiness(
     db: AsyncSession, owner_id: uuid.UUID, day: date, rating: readers.TidinessRating, stats: ImportStats
 ) -> None:
-    """Upsert the day's Home rating from the chore tracker. Evidence is the room count only."""
+    """Upsert the day's Home rating from the chore tracker. Evidence is room counts only."""
     stmt = insert(AIRating).values(
         owner_id=owner_id,
         day=day,
         component=TIDINESS_COMPONENT,
         value=round(rating.value, 1),
-        evidence=f"{rating.rooms} room{'s' if rating.rooms != 1 else ''} rated",
+        evidence=f"{rating.rooms} room{'s' if rating.rooms != 1 else ''} rated; mean of the messier {rating.counted}",
         rubric_version=rating.rubric_version,
         model=TIDINESS_SOURCE,
     )
@@ -218,9 +220,12 @@ async def import_day(db: AsyncSession, owner_id: uuid.UUID, day: date, opts: Imp
     await _replace_metrics(db, owner_id, day, "app_usage", readers.read_app_usage(usage) if usage else {}, stats)
     if source_ok(manifest, "tasks") and (data := _load_json(mini / "tasks.json")) is not None:
         await _replace_metrics(db, owner_id, day, "tasks", readers.read_tasks(data), stats)
-    if source_ok(manifest, "home-tidiness") and (data := _load_json(mini / "home-tidiness.json")) is not None:
-        if (rating := readers.read_home_tidiness(data)) is not None:
-            await _store_tidiness(db, owner_id, day, rating, stats)
+    tidy = _load_json(mini / "home-tidiness.json") if source_ok(manifest, "home-tidiness") else None
+    if tidy is not None and (rating := readers.read_home_tidiness(tidy)) is not None:
+        await _store_tidiness(db, owner_id, day, rating, stats)
+    await _replace_metrics(
+        db, owner_id, day, CHORES_SOURCE, readers.read_chore_backlog(tidy) if tidy is not None else {}, stats
+    )
 
     ha = prev_ha = None
     if opts.ha_person and source_ok(manifest, "home-assistant"):
