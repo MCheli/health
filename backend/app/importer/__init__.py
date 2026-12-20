@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.importer import readers
+from app.importer import derived, readers
 from app.models import AIRating, BloodPressureReading, DailyMetric, ImportRun, MoodEntry, User, utcnow
 from app.services import scores
 from app.services.access import normalize_email
@@ -41,6 +41,10 @@ class ImportOptions:
     until: date | None = None
     ha_person: str | None = None  # Home Assistant person entity; no presence data without it
     ha_exclude_places: tuple[str, ...] = ("work",)
+    # Zones that overlap home (e.g. next door): time there counts as home while indoor motion goes on.
+    ha_near_home_places: tuple[str, ...] = ()
+    # Substrings of the bedroom/bathroom sensors' entity ids (the night's quiet zone).
+    ha_bed_area: tuple[str, ...] = ("master_bedroom", "bedroom_motion", "master_bathroom")
     timezone: str = "America/New_York"
 
 
@@ -54,6 +58,7 @@ class ImportStats:
     ai_ratings: int = 0
     sources: dict[str, int] = field(default_factory=dict)
     metrics_with_data: set[str] = field(default_factory=set)
+    near_home_zones: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -65,6 +70,7 @@ class ImportStats:
             "ai_ratings": self.ai_ratings,
             "days_by_source": dict(sorted(self.sources.items())),
             "metrics_with_data": len(self.metrics_with_data),
+            "near_home_zones": self.near_home_zones,
         }
 
 
@@ -201,20 +207,33 @@ async def import_day(db: AsyncSession, owner_id: uuid.UUID, day: date, opts: Imp
                 stats.mood_entries += 1
 
     mini = _day_dir(raw / "mac-mini", day)
+    prev_mini = _day_dir(raw / "mac-mini", day - timedelta(days=1))
     manifest = _load_json(mini / "manifest.json")
+    prev_manifest = _load_json(prev_mini / "manifest.json")
     if source_ok(manifest, "imessage") and (data := _load_json(mini / "imessage.json")) is not None:
         await _replace_metrics(db, owner_id, day, "imessage", readers.read_imessage(data), stats)
-    if opts.ha_person and source_ok(manifest, "home-assistant"):
-        if (data := _load_json(mini / "home-assistant.json")) is not None:
-            metrics = readers.read_home_assistant(data, opts.ha_person, opts.ha_exclude_places)
-            await _replace_metrics(db, owner_id, day, "home_assistant", metrics, stats)
-    if source_ok(manifest, "timing") and (data := _load_json(mini / "app-usage.json")) is not None:
-        await _replace_metrics(db, owner_id, day, "app_usage", readers.read_app_usage(data), stats)
+    usage = _timing(manifest, mini)
+    # Timing's "empty" can't tell a day without a Mac from a day it didn't sync (Oct 2-25, 2026:
+    # 20 of 24 days empty, office days included), so an empty day is unknown, not 0 minutes.
+    await _replace_metrics(db, owner_id, day, "app_usage", readers.read_app_usage(usage) if usage else {}, stats)
     if source_ok(manifest, "tasks") and (data := _load_json(mini / "tasks.json")) is not None:
         await _replace_metrics(db, owner_id, day, "tasks", readers.read_tasks(data), stats)
     if source_ok(manifest, "home-tidiness") and (data := _load_json(mini / "home-tidiness.json")) is not None:
         if (rating := readers.read_home_tidiness(data)) is not None:
             await _store_tidiness(db, owner_id, day, rating, stats)
+
+    ha = prev_ha = None
+    if opts.ha_person and source_ok(manifest, "home-assistant"):
+        ha = _load_json(mini / "home-assistant.json")
+    if opts.ha_person and source_ok(prev_manifest, "home-assistant"):
+        prev_ha = _load_json(prev_mini / "home-assistant.json")
+    derived_metrics = _derived(day, opts, health, ha, prev_ha, manifest, prev_manifest, mini, prev_mini)
+    if ha is not None:
+        metrics = readers.read_home_assistant(
+            ha, opts.ha_person, opts.ha_exclude_places, opts.ha_near_home_places, opts.ha_bed_area
+        )
+        await _replace_metrics(db, owner_id, day, "home_assistant", metrics, stats)
+    await _replace_metrics(db, owner_id, day, "derived", derived_metrics, stats)
 
     transcript = raw / "house-transcripts" / f"{day.year:04d}" / f"{day.isoformat()}.md"
     try:
@@ -224,6 +243,79 @@ async def import_day(db: AsyncSession, owner_id: uuid.UUID, day: date, opts: Imp
     if text is not None:
         await _replace_metrics(db, owner_id, day, "transcripts", readers.read_transcript(text), stats)
         text = None
+
+
+def _timing(manifest: dict | None, mini: Path) -> dict | None:
+    """The day's Timing data when it is real: collected "ok" (or, on old days without a manifest
+    entry, a file with time in it)."""
+    status = (((manifest or {}).get("sources") or {}).get("timing") or {}).get("status")
+    if status not in (None, "ok"):
+        return None
+    data = _load_json(mini / "app-usage.json")
+    if data is None or (status is None and not data.get("total_active_seconds")):
+        return None
+    return data
+
+
+def _derived(
+    day: date,
+    opts: ImportOptions,
+    health: dict | None,
+    ha: dict | None,
+    prev_ha: dict | None,
+    manifest: dict | None,
+    prev_manifest: dict | None,
+    mini: Path,
+    prev_mini: Path,
+) -> dict[str, float]:
+    """Metrics that combine sources: Apple sleep for the night ending today, time outside, and the
+    night in bed / wake time from the house. Numbers only."""
+    out: dict[str, float] = {}
+    prev_health = _load_json(_day_dir(opts.raw / "iphone-health", day - timedelta(days=1)) / "health.json")
+    if (hours := readers.apple_sleep_night(prev_health, health)) is not None:
+        out["sleep_hours"] = hours
+    parsed = readers.read_health(day, health, ZoneInfo(opts.timezone)).metrics if health is not None else {}
+    spans = (
+        derived.presence_spans(ha, opts.ha_person, opts.ha_near_home_places, opts.ha_bed_area)
+        if ha is not None and opts.ha_person
+        else None
+    )
+    out.update(derived.time_outside(health, parsed.get("daylight_min"), spans, ha, opts.ha_bed_area))
+    if opts.ha_person and ha is not None and prev_ha is not None:
+        sent_prev = sent_day = ()
+        if source_ok(prev_manifest, "imessage") and (m := _load_json(prev_mini / "imessage.json")) is not None:
+            sent_prev = readers.sent_times(m)
+        if source_ok(manifest, "imessage") and (m := _load_json(mini / "imessage.json")) is not None:
+            sent_day = readers.sent_times(m)
+        prev_usage, usage = _timing(prev_manifest, prev_mini), _timing(manifest, mini)
+        n = derived.night(
+            prev_ha,
+            ha,
+            opts.ha_person,
+            opts.ha_near_home_places,
+            opts.ha_bed_area,
+            sent_prev,
+            sent_day,
+            (prev_usage or {}).get("last_activity"),
+            (usage or {}).get("first_activity"),
+        )
+        out.update(n.metrics())
+    # Wake time: the house's when it has one, else Apple's first steps after 04:00 (days before the
+    # house data, nights the house can't read).
+    if "wake_min" not in out and "first_movement_min" in parsed:
+        out["wake_min"] = parsed["first_movement_min"]
+    return out
+
+
+def detect_near_home(opts: ImportOptions, start: date, end: date) -> set[str]:
+    """Near-home zones from the Home Assistant days start..end (see derived.near_home_zones)."""
+    files = []
+    day = start
+    while day <= end:
+        if (data := _load_json(_day_dir(opts.raw / "mac-mini", day) / "home-assistant.json")) is not None:
+            files.append(data)
+        day += timedelta(days=1)
+    return derived.near_home_zones(files, opts.ha_person or "")
 
 
 async def run_import(db: AsyncSession, opts: ImportOptions, today: date) -> tuple[ImportRun, ImportStats]:
@@ -236,6 +328,9 @@ async def run_import(db: AsyncSession, opts: ImportOptions, today: date) -> tupl
     stats = ImportStats()
     start = opts.since or first_health_day(opts.raw) or today
     end = min(opts.until or today, today)
+    if opts.ha_person and not opts.ha_near_home_places:
+        opts.ha_near_home_places = tuple(sorted(detect_near_home(opts, start - timedelta(days=30), end)))
+        stats.near_home_zones = len(opts.ha_near_home_places)
     day = start
     while day <= end:
         await import_day(db, owner.id, day, opts, stats)

@@ -64,7 +64,7 @@ const BP_BANDS = [
         <TrendChart title="Steps" subtitle="Per day, 7-day average" :empty="EMPTY" :series="[{ key: 'st', label: 'Steps', color: P, points: rolling(s('steps')) }]" />
         <TrendChart title="Exercise" subtitle="Minutes per day, 7-day average" :empty="EMPTY" :series="[{ key: 'e', label: 'Exercise', color: P, points: rolling(s('exercise_min')) }]" :digits="1" />
         <TrendChart title="Time in daylight" subtitle="Minutes per day, 7-day average" :empty="EMPTY" :series="[{ key: 'dl', label: 'Daylight', color: P, points: rolling(s('daylight_min')) }]" />
-        <TrendChart title="Sleep" subtitle="Hours, on nights the watch was worn" :empty="EMPTY" :series="[{ key: 'sl', label: 'Sleep', color: P, points: s('sleep_hours'), dots: true }]" :digits="1" />
+        <TrendChart title="Night in bed" subtitle="Hours, 7-day average, from the house: last activity outside the bedroom to the first in the morning" :empty="EMPTY" :series="[{ key: 'sl', label: 'In bed', color: P, points: rolling(s('in_bed_hours')) }]" :digits="1" />
       </div>
     </div>
   </div>

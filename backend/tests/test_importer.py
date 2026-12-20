@@ -39,7 +39,9 @@ def test_read_health_maps_numbers_and_summaries():
     assert m["steps"] == 6000 and m["resting_hr"] == 61.5 and m["walking_hr"] == 101
     assert m["weight_lb"] == 180.2 and m["vo2_max"] == 41.0 and m["daylight_min"] == 44
     assert m["first_movement_min"] == 7 * 60 + 15 and m["watch_worn"] == 1.0
-    assert m["sleep_hours"] == 7.0
+    assert "sleep_hours" not in m  # Apple sleep is per night (readers.apple_sleep_night)
+    # Worn all day with steps synced: totals with no samples are zeros, not missing.
+    assert m["exercise_min"] == 0 and m["flights"] == 0 and m["stand_hours"] == 0
     assert m["workouts"] == 2 and m["strength_sessions"] == 1 and m["workout_min"] == 50
     assert len(out.bp) == 1 and out.bp[0].systolic == 118 and out.bp[0].taken_at.tzinfo is not None
 
@@ -96,21 +98,25 @@ def test_imessage_keeps_counts_never_names_or_text():
 
 
 def test_home_assistant_hours_without_place_names():
+    def span(a, b, state):
+        return {"from": a, "to": b, "state": state}
+
     data = {
         "presence": {
             "person.x": {
-                "seconds_by_state": {
-                    "home": 72000,
-                    "not_home": 7200,
-                    "Work": 3600,
-                    "Synthetic Place": 3600,
-                    "unavailable": 10,
-                }
+                "spans": [
+                    span("00:00:00", "08:00:00", "home"),
+                    span("08:00:00", "09:00:00", "Work"),
+                    span("09:00:00", "11:00:00", "not_home"),
+                    span("11:00:00", "12:00:00", "Synthetic Place"),
+                    span("12:00:00", "00:00:00", "home"),
+                ]
             }
         }
     }
     out = readers.read_home_assistant(data, "person.x", ["work"])
-    assert out == {"away_hours": 4.0, "named_place_hours": 1.0, "presence_hours": 24.0}
+    assert out == {"away_hours": 4.0, "outing_hours": 3.0, "named_place_hours": 1.0, "presence_hours": 24.0}
+    assert all(isinstance(k, str) and "Place" not in k for k in out)
     assert readers.read_home_assistant(data, "person.other", []) == {}
 
 

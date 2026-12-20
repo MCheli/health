@@ -48,6 +48,8 @@ def _input(spec: Any, where: str) -> None:
     _num(spec.get("weight", 1.0), f"{where}.weight", 0, 100)
     if spec.get("agg", "latest") not in AGGS:
         raise ConfigError(f"{where}.agg: one of {sorted(AGGS)}")
+    if "zero_over_zero" in spec:
+        _num(spec["zero_over_zero"], f"{where}.zero_over_zero", 0, 10)
     if "window_days" in spec:
         _num(spec["window_days"], f"{where}.window_days", 1, 365)
     score = spec.get("score")
@@ -80,6 +82,7 @@ def validate_config(config: Any) -> dict:
         raise ConfigError("config: expected an object")
     _num(config.get("floor", 20), "floor", 0, 100)
     _num(config.get("ai_adjust_limit", 5), "ai_adjust_limit", 0, 20)
+    _num(config.get("freshness_grace_days", 1), "freshness_grace_days", 0, 7)
     scores = config.get("scores")
     if not isinstance(scores, list) or {s.get("key") for s in scores} != {"physical", "mental"}:
         raise ConfigError("scores: exactly one 'physical' and one 'mental'")

@@ -101,8 +101,8 @@ def test_stale_reading_fades_with_age():
     fresh = {"body_fat_pct": [(DAY, 12.0)]}
     stale = {"body_fat_pct": [(DAY - timedelta(days=28), 12.0)]}
     comp_spec = cfg["scores"][0]["components"][0]
-    a = evaluate_component(comp_spec, fresh, DAY, 20)
-    b = evaluate_component(comp_spec, stale, DAY, 20)
+    a = evaluate_component(comp_spec, fresh, DAY, 20, grace=0)
+    b = evaluate_component(comp_spec, stale, DAY, 20, grace=0)
     assert a.value == pytest.approx(100)
     assert b.value == pytest.approx(0.25 * 100 + 0.75 * 20)
     assert b.coverage == pytest.approx(0.25)
@@ -130,7 +130,7 @@ def test_ai_rating_wins_when_recent_and_formula_is_capped_otherwise():
     with_ai = {**lots, "ai:connection": [(DAY - timedelta(days=1), 80.0)]}
     ai = evaluate_component(connection, with_ai, DAY, 20)
     assert ai.source == "ai"
-    assert ai.value == pytest.approx(faded(80, freshness(1, 3), 20))
+    assert ai.value == pytest.approx(80)  # a day old is inside the one-day grace
     old_ai = {**lots, "ai:connection": [(DAY - timedelta(days=20), 80.0)]}
     assert evaluate_component(connection, old_ai, DAY, 20).source == "formula"
 
@@ -169,7 +169,7 @@ def test_who5_and_mood_feed_the_self_report():
     mood, who5 = comp.inputs
     assert mood.score == pytest.approx(75)
     assert who5.score == pytest.approx(60)
-    assert who5.freshness == pytest.approx(freshness(3, 14))
+    assert who5.freshness == pytest.approx(freshness(3 - 1, 14))  # one day of grace
 
 
 def test_change_summary_and_trend():
@@ -194,3 +194,69 @@ def test_validate_config_rejects_bad_edits():
     bad["ai_adjust_limit"] = 50
     with pytest.raises(ConfigError, match="ai_adjust_limit"):
         validate_config(bad)
+
+
+def test_todays_data_isnt_faded_before_it_can_exist():
+    """Today's data arrives that night, so all day every input is a day old (the scores of
+    2026-12-19 had 17 inputs at age 1, "away" 100 shown as 83.5). One day of age doesn't fade."""
+    cfg = default_config()
+    series = daily({"steps": 10000}, end=DAY - timedelta(days=1))
+    steps = next(
+        i for c in compute_day(cfg, series, DAY).scores["physical"].components for i in c.inputs if i.key == "steps"
+    )
+    assert steps.age_days == 1 and steps.freshness == 1.0 and steps.value == pytest.approx(100)
+    two_days = daily({"steps": 10000}, end=DAY - timedelta(days=2))
+    older = next(
+        i for c in compute_day(cfg, two_days, DAY).scores["physical"].components for i in c.inputs if i.key == "steps"
+    )
+    assert older.freshness == pytest.approx(freshness(1, 3))
+    cfg["freshness_grace_days"] = 0  # the owner can turn it off
+    off = next(
+        i for c in compute_day(cfg, series, DAY).scores["physical"].components for i in c.inputs if i.key == "steps"
+    )
+    assert off.freshness == pytest.approx(freshness(1, 3))
+
+
+def test_a_week_with_no_tasks_added_or_done_is_kept_up_not_missing():
+    cfg = default_config()
+    home = next(c for c in cfg["scores"][1]["components"] if c["key"] == "home")
+    series = daily({"tasks_completed": 0, "tasks_created": 0})
+    chores = evaluate_component(home, series, DAY, 20).inputs[1]
+    assert chores.key == "chores" and chores.raw == pytest.approx(1.0) and chores.score == pytest.approx(100)
+    home["inputs"][1]["zero_over_zero"] = 0.5
+    assert evaluate_component(home, series, DAY, 20).inputs[1].raw == pytest.approx(0.5)
+
+
+def test_outdoors_uses_time_outside_not_hours_away():
+    """An office day is 12-13 hours away indoors; time away no longer scores as outdoors."""
+    cfg = default_config()
+    outdoors = next(c for c in cfg["scores"][1]["components"] if c["key"] == "outdoors")
+    metrics = {i["metric"] for i in outdoors["inputs"]}
+    assert metrics == {"outside_min", "outing_hours", "steps"}
+    office_week = daily({"outside_min": 5, "outing_hours": 1.5, "steps": 6000, "away_hours": 12.5})
+    comp = evaluate_component(outdoors, office_week, DAY, 20)
+    assert comp.inputs[0].key == "time_outside" and comp.inputs[0].score < 20
+
+
+def test_sleep_and_wake_come_from_the_house():
+    cfg = default_config()
+    rhythm = next(c for c in cfg["scores"][1]["components"] if c["key"] == "rhythm")
+    keys = {i["key"]: i for i in rhythm["inputs"]}
+    assert keys["wake_regularity"]["metric"] == "wake_min" and keys["late_screen"]["weight"] == 0
+    recovery = next(c for c in cfg["scores"][0]["components"] if c["key"] == "recovery")
+    assert next(i for i in recovery["inputs"] if i["key"] == "sleep")["metric"] == "in_bed_hours"
+    series = daily({"in_bed_hours": 9.0, "wake_min": 360, "bedtime_min": 600, "late_screen_min": 0})
+    comp = evaluate_component(rhythm, series, DAY, 20)
+    assert [i.key for i in comp.inputs] == ["wake_regularity", "bedtime_regularity", "sleep_rhythm"]
+    assert comp.value == pytest.approx(100)
+
+
+def test_validate_config_checks_grace_and_zero_over_zero():
+    cfg = default_config()
+    cfg["freshness_grace_days"] = 30
+    with pytest.raises(ConfigError, match="freshness_grace_days"):
+        validate_config(cfg)
+    cfg = default_config()
+    cfg["scores"][1]["components"][3]["inputs"][1]["zero_over_zero"] = "x"
+    with pytest.raises(ConfigError, match="zero_over_zero"):
+        validate_config(cfg)

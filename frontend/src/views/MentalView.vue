@@ -64,8 +64,8 @@ const who5 = computed<Point[]>(() => (data.value?.checkins ?? []).map((c) => [c.
         />
         <TrendChart title="People you messaged" subtitle="Per day, 7-day average" :empty="EMPTY" :series="[{ key: 'p', label: 'People', color: M, points: rolling(s('msg_people')) }]" :digits="1" />
         <TrendChart title="Back-and-forth conversations" subtitle="Per day, 7-day average" :empty="EMPTY" :series="[{ key: 't', label: 'Two-way', color: M, points: rolling(s('msg_two_way')) }]" :digits="1" />
-        <TrendChart title="Time away from home" subtitle="Hours per day, 7-day average" :empty="EMPTY" :series="[{ key: 'a', label: 'Away', color: M, points: rolling(s('away_hours')) }]" :digits="1" />
-        <TrendChart title="Time in daylight" subtitle="Minutes per day, 7-day average" :empty="EMPTY" :series="[{ key: 'd', label: 'Daylight', color: M, points: rolling(s('daylight_min')) }]" />
+        <TrendChart title="Time out, not at work" subtitle="Hours per day, 7-day average" :empty="EMPTY" :series="[{ key: 'a', label: 'Out', color: M, points: rolling(s('outing_hours')) }]" :digits="1" />
+        <TrendChart title="Time outside" subtitle="Minutes per day, 7-day average: Watch daylight, walks while out, outdoor workouts, the yard" :empty="EMPTY" :series="[{ key: 'd', label: 'Outside', color: M, points: rolling(s('outside_min')) }]" />
         <TrendChart
           title="Tasks"
           subtitle="Per day, 7-day average"
@@ -76,7 +76,7 @@ const who5 = computed<Point[]>(() => (data.value?.checkins ?? []).map((c) => [c.
           ]"
           :digits="1"
         />
-        <TrendChart title="Late-night screen time" subtitle="Minutes after 11 PM, 7-day average" :empty="EMPTY" :series="[{ key: 'l', label: 'After 11 PM', color: M, points: rolling(s('late_screen_min')) }]" />
+        <TrendChart title="Late-night screen time" subtitle="Minutes after 11 PM on the Macs (not the phone), 7-day average" :empty="EMPTY" :series="[{ key: 'l', label: 'After 11 PM', color: M, points: rolling(s('late_screen_min')) }]" />
       </div>
       <section v-if="data.ai_ratings.length" class="card">
         <h2>AI ratings</h2>

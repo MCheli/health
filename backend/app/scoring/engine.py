@@ -11,6 +11,10 @@ the result with the config version.
 Freshness: an input's data ages from the last day it has a value. With c = 0.5 ** (age / half
 life) its contribution is  c * score + (1 - c) * floor.  An input with no data at all counts as
 the floor with c = 0. Coverage is the weight-averaged c, so a score made of stale data says so.
+
+Grace: a day's data arrives that night (the collectors run at 22:45-22:50 and the import at 23:30),
+so until then every input of today is a day old. The first `freshness_grace_days` (default 1) of
+age don't fade, so today isn't marked down for data that can't exist yet.
 """
 
 from __future__ import annotations
@@ -27,6 +31,8 @@ Series = Mapping[str, Sequence[tuple[date, float]]]
 
 # Beyond this many half-lives an input counts as missing (c would be under 0.1 %).
 MAX_HALF_LIVES = 10
+# Days of age that don't fade (see the module docstring).
+DEFAULT_GRACE_DAYS = 1
 
 
 @dataclass
@@ -207,7 +213,9 @@ def _aggregate(spec: Mapping, series: Series, day: date) -> tuple[float | None, 
         num = sum(values)
         den = sum(_window(p2, last, window))
         if den <= 0:
-            return (1.0 if num > 0 else None), None, (last if num > 0 else None)
+            # Nothing added: done some is "ahead" (1.0); none done either is "kept up", a real
+            # value (zero_over_zero, default 1.0), not missing data.
+            return (1.0 if num > 0 else float(spec.get("zero_over_zero", 1.0))), None, last
         return num / den, None, last
     raise ValueError(f"unknown agg {agg!r}")
 
@@ -247,7 +255,9 @@ def _score_input(
     raise ValueError(f"unknown score type {kind!r}")
 
 
-def evaluate_input(spec: Mapping, series: Series, day: date, floor: float) -> InputResult:
+def evaluate_input(
+    spec: Mapping, series: Series, day: date, floor: float, grace: float = DEFAULT_GRACE_DAYS
+) -> InputResult:
     weight = float(spec.get("weight", 1.0))
     raw, raw_2, last = _aggregate(spec, series, day)
     base = InputResult(
@@ -269,7 +279,8 @@ def evaluate_input(spec: Mapping, series: Series, day: date, floor: float) -> In
     half_life = float(spec.get("half_life_days", 3))
     age = (day - last).days
     base.age_days = age
-    if age > MAX_HALF_LIVES * half_life:
+    faded_age = max(0, age - grace)
+    if faded_age > MAX_HALF_LIVES * half_life:
         base.note = "too old"
         return base
     score, note = _score_input(spec, raw, raw_2, series, day, last)
@@ -277,7 +288,7 @@ def evaluate_input(spec: Mapping, series: Series, day: date, floor: float) -> In
     if score is None:
         return base
     score = min(100.0, max(0.0, score))
-    c = freshness(age, half_life)
+    c = freshness(faded_age, half_life)
     base.score = score
     base.freshness = c
     base.value = faded(score, c, floor)
@@ -291,18 +302,20 @@ def _active(spec: Mapping) -> bool:
     return not (s.get("type") == "distance_to_target" and not s.get("target"))
 
 
-def evaluate_component(spec: Mapping, series: Series, day: date, floor: float) -> ComponentResult:
+def evaluate_component(
+    spec: Mapping, series: Series, day: date, floor: float, grace: float = DEFAULT_GRACE_DAYS
+) -> ComponentResult:
     weight = float(spec["weight"])
     ai = spec.get("ai_input")
     if ai:
         ai_spec = {**ai, "weight": 1.0, "score": {"type": "piecewise", "points": [[0, 0], [100, 100]]}}
-        r = evaluate_input(ai_spec, series, day, floor)
+        r = evaluate_input(ai_spec, series, day, floor, grace)
         if r.age_days is not None and r.age_days <= int(ai.get("max_age_days", 7)) and r.score is not None:
             return ComponentResult(spec["key"], spec["label"], weight, r.value, r.freshness, "ai", [r])
     inputs = [i for i in spec.get("inputs", []) if _active(i)]
     if not inputs:
         return ComponentResult(spec["key"], spec["label"], weight, float(floor), 0.0, "none", [])
-    results = [evaluate_input(i, series, day, floor) for i in inputs]
+    results = [evaluate_input(i, series, day, floor, grace) for i in inputs]
     total_w = sum(r.weight for r in results)
     value = sum(r.weight * r.value for r in results) / total_w
     coverage = sum(r.weight * r.freshness for r in results) / total_w
@@ -314,9 +327,15 @@ def evaluate_component(spec: Mapping, series: Series, day: date, floor: float) -
 
 
 def evaluate_score(
-    spec: Mapping, series: Series, day: date, floor: float, adjustment: float = 0.0, limit: float = 5.0
+    spec: Mapping,
+    series: Series,
+    day: date,
+    floor: float,
+    adjustment: float = 0.0,
+    limit: float = 5.0,
+    grace: float = DEFAULT_GRACE_DAYS,
 ) -> ScoreResult:
-    comps = [evaluate_component(c, series, day, floor) for c in spec["components"]]
+    comps = [evaluate_component(c, series, day, floor, grace) for c in spec["components"]]
     total_w = sum(c.weight for c in comps) or 1.0
     base = sum(c.weight * c.value for c in comps) / total_w
     coverage = sum(c.weight * c.coverage for c in comps) / total_w
@@ -330,9 +349,11 @@ def compute_day(
 ) -> DayResult:
     floor = float(config.get("floor", 20))
     limit = float(config.get("ai_adjust_limit", 5))
+    grace = float(config.get("freshness_grace_days", DEFAULT_GRACE_DAYS))
     adjustments = adjustments or {}
     scores = {
-        s["key"]: evaluate_score(s, series, day, floor, adjustments.get(s["key"], 0.0), limit) for s in config["scores"]
+        s["key"]: evaluate_score(s, series, day, floor, adjustments.get(s["key"], 0.0), limit, grace)
+        for s in config["scores"]
     }
     return DayResult(day, scores)
 
