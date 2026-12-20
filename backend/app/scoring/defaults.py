@@ -262,7 +262,7 @@ MENTAL = {
         {
             "key": "self_report",
             "label": "How you say you feel",
-            "weight": 25,
+            "weight": 40,
             "inputs": [
                 {
                     "key": "mood",
@@ -291,7 +291,7 @@ MENTAL = {
         {
             "key": "connection",
             "label": "Connection",
-            "weight": 25,
+            "weight": 20,
             "ai_input": {
                 "key": "ai_connection",
                 "label": "AI rating against the Connection rubric",
@@ -342,7 +342,7 @@ MENTAL = {
         {
             "key": "outdoors",
             "label": "Outdoors and movement",
-            "weight": 15,
+            "weight": 12,
             "inputs": [
                 {
                     "key": "time_outside",
@@ -388,7 +388,7 @@ MENTAL = {
         {
             "key": "home",
             "label": "Home",
-            "weight": 15,
+            "weight": 12,
             "inputs": [
                 {
                     "key": "tidiness",
@@ -403,20 +403,36 @@ MENTAL = {
                     "score": {"type": "piecewise", "points": [[0, 0], [100, 100]]},
                     "reference": "AI rating 0-100 against the chore tracker's rubric (home-v2)",
                 },
+                # The chore backlog, not this week's flow: how many chores the camera pass has open
+                # (each one a real mess, one per pile or surface) and how long they have waited.
                 {
                     "key": "open_chores",
                     "label": "Open camera chores",
-                    # Chores the chore tracker's camera pass has open (each one a real mess: one per
-                    # kind and room), counted when it rates the rooms.
                     "metric": "chores_open",
                     "agg": "latest",
                     "half_life_days": 3,
-                    "weight": 0.3,
+                    "weight": 0.15,
                     "score": {
                         "type": "piecewise",
                         # 0 = nothing the cameras flag; 1 = one real mess left out; 6 = the most the
                         # tracker has had open at once.
                         "points": [[0, 100], [1, 60], [2, 35], [3, 20], [4, 10], [6, 0]],
+                    },
+                    "reference": "Design anchor from the chore tracker's own history",
+                },
+                {
+                    "key": "chore_days",
+                    "label": "Days the open camera chores have waited (total)",
+                    # Each open chore's age since the cameras first saw it, added up: one chore left
+                    # a week = 7, three chores left about six weeks = 100 or more.
+                    "metric": "chores_waiting_days",
+                    "agg": "latest",
+                    "half_life_days": 3,
+                    "weight": 0.15,
+                    "score": {
+                        "type": "piecewise",
+                        # Done by the next day's pass = 1-3; a week = 60; two weeks = 40; a month = 15.
+                        "points": [[0, 100], [3, 80], [7, 60], [14, 40], [30, 15], [60, 0]],
                     },
                     "reference": "Design anchor from the chore tracker's own history",
                 },
@@ -440,7 +456,7 @@ MENTAL = {
         {
             "key": "rhythm",
             "label": "Rhythm",
-            "weight": 10,
+            "weight": 8,
             "inputs": [
                 {
                     "key": "wake_regularity",
@@ -495,7 +511,7 @@ MENTAL = {
         {
             "key": "engagement",
             "label": "Engagement and tone",
-            "weight": 10,
+            "weight": 8,
             "ai_input": {
                 "key": "ai_engagement",
                 "label": "AI rating against the Engagement rubric",

@@ -72,8 +72,14 @@ def test_default_config_is_valid_and_weights_match_the_plan():
         "body_composition": 25, "cardio_fitness": 25, "blood_pressure_vitals": 20, "recovery": 15, "activity_strength": 15,
     }  # fmt: skip
     assert weights["mental"] == {
-        "self_report": 25, "connection": 25, "outdoors": 15, "home": 15, "rhythm": 10, "engagement": 10,
-    }  # fmt: skip
+        "self_report": 40,
+        "connection": 20,
+        "outdoors": 12,
+        "home": 12,
+        "rhythm": 8,
+        "engagement": 8,
+    }  # fmt: skip  (Dec 20, 2026: how you say you feel counts for more; the rest scaled into 60)
+    assert sum(weights["mental"].values()) == 100
     assert cfg["ai_adjust_limit"] == 5
     assert cfg["floor"] == 20
 
@@ -239,11 +245,12 @@ def _home(cfg=None):
 def test_home_is_tidiness_and_open_camera_chores_not_all_to_dos():
     home = _home()
     weights = {i["key"]: i["weight"] for i in home["inputs"]}
-    assert weights == {"tidiness": 0.7, "open_chores": 0.3, "chores": 0}
-    # A busy to-do week no longer lifts Home: only the two house inputs are evaluated.
-    series = daily({"tasks_completed": 9, "tasks_created": 3, "chores_open": 0}) | {"ai:home": [(DAY, 100.0)]}
+    assert weights == {"tidiness": 0.7, "open_chores": 0.15, "chore_days": 0.15, "chores": 0}
+    # A busy to-do week no longer lifts Home: only the house inputs are evaluated.
+    series = daily({"tasks_completed": 9, "tasks_created": 3, "chores_open": 0, "chores_waiting_days": 0})
+    series["ai:home"] = [(DAY, 100.0)]
     result = evaluate_component(home, series, DAY, 20)
-    assert [i.key for i in result.inputs] == ["tidiness", "open_chores"]
+    assert [i.key for i in result.inputs] == ["tidiness", "open_chores", "chore_days"]
     assert result.value == pytest.approx(100)
 
 
@@ -254,10 +261,22 @@ def test_open_chore_anchors(open_chores, score):
     assert r.score == pytest.approx(score)
 
 
-def test_a_messy_house_scores_low_at_home():
-    """Synthetic: two rooms at 25 and 35 (messier half 30) with three chores open -> Home about 27."""
-    series = {"ai:home": [(DAY, 30.0)], "chores_open": [(DAY, 3.0)]}
-    assert evaluate_component(_home(), series, DAY, 20).value == pytest.approx(0.7 * 30 + 0.3 * 20)
+@pytest.mark.parametrize(
+    "days, score", [(0, 100), (1, 100 - 20 / 3), (3, 80), (7, 60), (14, 40), (30, 15), (45, 7.5), (60, 0), (120, 0)]
+)
+def test_chore_days_anchors(days, score):
+    spec = next(i for i in _home()["inputs"] if i["key"] == "chore_days")
+    r = evaluate_input(spec, {"chores_waiting_days": [(DAY, float(days))]}, DAY, 20)
+    assert r.score == pytest.approx(score)
+
+
+def test_a_messy_house_with_a_long_backlog_scores_low_at_home():
+    """Synthetic: messier half 30, three chores open that have waited 80 days between them."""
+    series = {"ai:home": [(DAY, 30.0)], "chores_open": [(DAY, 3.0)], "chores_waiting_days": [(DAY, 80.0)]}
+    assert evaluate_component(_home(), series, DAY, 20).value == pytest.approx(0.7 * 30 + 0.15 * 20 + 0.15 * 0)
+    # The same rooms with one chore done the next day score much better.
+    quick = {"ai:home": [(DAY, 30.0)], "chores_open": [(DAY, 1.0)], "chores_waiting_days": [(DAY, 1.0)]}
+    assert evaluate_component(_home(), quick, DAY, 20).value > 35
 
 
 def test_outdoors_uses_time_outside_not_hours_away():

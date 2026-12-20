@@ -220,9 +220,10 @@ def test_messier_half(ratings, expected):
 
 
 def test_chore_backlog_metrics():
-    assert readers.read_chore_backlog({"open_chores": 3, "oldest_open_chore_days": 41}) == {
+    assert readers.read_chore_backlog({"open_chores": 3, "oldest_open_chore_days": 41, "chore_days_waiting": 89}) == {
         "chores_open": 3.0,
         "chores_oldest_days": 41.0,
+        "chores_waiting_days": 89.0,
     }
     assert readers.read_chore_backlog({"open_chores": 0}) == {"chores_open": 0.0}
     assert readers.read_chore_backlog(TIDY) == {}  # home-v1 file: unknown, not zero
@@ -282,7 +283,13 @@ async def test_import_stores_tidiness_as_the_home_rating(db, tmp_path):
 async def test_import_stores_the_open_chores_and_scores_home_from_them(db, tmp_path):
     from app.importer import ImportOptions, owner_user, run_import
 
-    data = {**TIDY, "rubric_version": "home-v2", "open_chores": 3, "oldest_open_chore_days": 41}
+    data = {
+        **TIDY,
+        "rubric_version": "home-v2",
+        "open_chores": 3,
+        "oldest_open_chore_days": 41,
+        "chore_days_waiting": 89,
+    }
     _tidy_tree(tmp_path, DAY, data)
     await run_import(db, ImportOptions(raw=tmp_path, owner_email="owner@example.com", since=DAY, until=DAY), DAY)
     owner = await owner_user(db, "owner@example.com")
@@ -291,12 +298,16 @@ async def test_import_stores_the_open_chores_and_scores_home_from_them(db, tmp_p
             DailyMetric.owner_id == owner.id, DailyMetric.day == DAY, DailyMetric.metric.like("chores_%")
         )
     )
-    assert sorted(rows.all()) == [("chores_oldest_days", 41.0, "chore_tracker"), ("chores_open", 3.0, "chore_tracker")]
+    assert sorted(rows.all()) == [
+        ("chores_oldest_days", 41.0, "chore_tracker"),
+        ("chores_open", 3.0, "chore_tracker"),
+        ("chores_waiting_days", 89.0, "chore_tracker"),
+    ]
     score = await db.scalar(select(DailyScore).where(DailyScore.owner_id == owner.id, DailyScore.day == DAY))
     mental = next(s for s in _scores(score.detail) if s["key"] == "mental")
     home = next(c for c in mental["components"] if c["key"] == "home")
-    assert {i["key"]: i["score"] for i in home["inputs"]} == {"tidiness": 65.0, "open_chores": 20.0}
-    assert home["value"] == pytest.approx(0.7 * 65 + 0.3 * 20, abs=0.1)
+    assert {i["key"]: i["score"] for i in home["inputs"]} == {"tidiness": 65.0, "open_chores": 20.0, "chore_days": 0.0}
+    assert home["value"] == pytest.approx(0.7 * 65 + 0.15 * 20, abs=0.1)
 
     # A later file without the fields (chore tracker couldn't read Tasks) clears them, not zero.
     _tidy_tree(tmp_path / "again", DAY, TIDY)

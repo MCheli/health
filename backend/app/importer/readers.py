@@ -390,10 +390,15 @@ def read_home_tidiness(data: Mapping) -> TidinessRating | None:
 
 
 def read_chore_backlog(data: Mapping) -> dict[str, float]:
-    """From the same file (rubric home-v2 on): open chore-tracker chores when the rating was taken
-    (`chores_open`) and the oldest one's age in days (`chores_oldest_days`). Missing = unknown."""
+    """From the same file (rubric home-v2 on), the chore backlog when the rating was taken: open
+    chore-tracker chores (`chores_open`), the oldest one's age in days (`chores_oldest_days`) and the
+    days all of them have been waiting in total (`chores_waiting_days`). Missing = unknown."""
     out = {}
-    for key, metric in (("open_chores", "chores_open"), ("oldest_open_chore_days", "chores_oldest_days")):
+    for key, metric in (
+        ("open_chores", "chores_open"),
+        ("oldest_open_chore_days", "chores_oldest_days"),
+        ("chore_days_waiting", "chores_waiting_days"),
+    ):
         v = _num(data.get(key))
         if v is not None and 0 <= v <= 10_000:
             out[metric] = v
