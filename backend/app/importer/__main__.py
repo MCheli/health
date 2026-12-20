@@ -1,7 +1,8 @@
 """CLI: python -m app.importer --raw /raw --owner owner@example.com [--all | --days N]
 
 The owner and the Home Assistant person come from flags or the environment
-(HEALTH_IMPORT_OWNER, HEALTH_IMPORT_HA_PERSON, HEALTH_IMPORT_HA_EXCLUDE_PLACES), never from
+(HEALTH_IMPORT_OWNER, HEALTH_IMPORT_HA_PERSON, HEALTH_IMPORT_HA_EXCLUDE_PLACES,
+HEALTH_IMPORT_HA_NEAR_HOME_PLACES, HEALTH_IMPORT_HA_BED_AREA), never from
 this repo. Prints counts only, never values.
 """
 
@@ -31,6 +32,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     g.add_argument("--days", type=int, default=int(os.environ.get("HEALTH_IMPORT_DAYS", "30")))
     p.add_argument("--ha-person", default=os.environ.get("HEALTH_IMPORT_HA_PERSON") or None)
     p.add_argument("--ha-exclude-places", default=os.environ.get("HEALTH_IMPORT_HA_EXCLUDE_PLACES", "work"))
+    # Empty: found from the data (zones passed through on the way out); a comma list overrides.
+    p.add_argument("--ha-near-home-places", default=os.environ.get("HEALTH_IMPORT_HA_NEAR_HOME_PLACES", ""))
+    p.add_argument(
+        "--ha-bed-area",
+        default=os.environ.get("HEALTH_IMPORT_HA_BED_AREA", "master_bedroom,bedroom_motion,master_bathroom"),
+    )
     return p.parse_args(argv)
 
 
@@ -52,6 +59,8 @@ async def main(argv: list[str]) -> int:
         since=since,
         ha_person=args.ha_person,
         ha_exclude_places=tuple(p for p in args.ha_exclude_places.split(",") if p.strip()),
+        ha_near_home_places=tuple(p.strip() for p in args.ha_near_home_places.split(",") if p.strip()),
+        ha_bed_area=tuple(p.strip() for p in args.ha_bed_area.split(",") if p.strip()),
         timezone=settings.TIMEZONE,
     )
     async with AsyncSessionLocal() as db:

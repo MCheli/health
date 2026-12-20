@@ -39,13 +39,15 @@ PHYSICAL_METRICS = {
     "resting_hr", "walking_hr", "hrv_sdnn", "hrv_rmssd", "spo2", "respiratory_rate", "wrist_temp_delta",
     "weight_lb", "body_fat_pct", "bmi", "lean_mass_lb", "vo2_max", "six_minute_walk_m", "sleep_hours",
     "workouts", "workout_min", "strength_sessions", "first_movement_min", "last_movement_min",
-    "watch_worn", "mindful_min",
+    "watch_worn", "mindful_min", "in_bed_hours", "bedtime_min", "wake_min", "outside_min",
 }  # fmt: skip
 MENTAL_METRICS = {
     "msg_messages", "msg_people", "msg_two_way", "msg_sent_share", "msg_direct_conversations",
     "msg_group_conversations", "away_hours", "named_place_hours", "presence_hours", "screen_min",
     "late_screen_min", "tasks_created", "tasks_completed", "tasks_canceled", "tasks_pushed",
-    "tasks_open_personal", "daylight_min", "steps", "first_movement_min",
+    "tasks_open_personal", "daylight_min", "steps", "first_movement_min", "outing_hours", "outside_min",
+    "outside_daylight_min", "outside_walk_min", "outside_home_min", "outside_workout_min", "in_bed_hours",
+    "bedtime_min", "wake_min",
 }  # fmt: skip
 OWNER_ONLY_METRICS = {"speech_lines", "speech_minutes", "named_place_hours"}
 

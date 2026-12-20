@@ -59,6 +59,11 @@ export const METRIC_LABELS: Record<string, string> = {
   presence_hours: 'Presence known (h)', screen_min: 'Screen time (min)', late_screen_min: 'Late-night screen time (min)',
   tasks_created: 'Tasks added', tasks_completed: 'Tasks done', tasks_canceled: 'Tasks canceled', tasks_pushed: 'Tasks pushed',
   tasks_open_personal: 'Open personal tasks', speech_lines: 'Speech lines heard', speech_minutes: 'Minutes with speech',
+  outside_min: 'Time outside (min)', outside_daylight_min: 'Outside: Watch daylight (min)',
+  outside_walk_min: 'Outside: walking while out (min)', outside_home_min: 'Outside: at home (min)',
+  outside_workout_min: 'Outside: outdoor workouts (min)', outing_hours: 'Hours out, not at work',
+  in_bed_hours: 'Night in bed (h, house sensors)', bedtime_min: 'Bedtime (min after noon)',
+  wake_min: 'Wake time (min after midnight)',
 }
 
 /** Rounds to a whole number of points, never "−0". */

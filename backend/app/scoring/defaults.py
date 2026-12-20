@@ -4,8 +4,8 @@ This is what a new owner starts with (config version 1). It is made only from pu
 references and documented design anchors; nothing in it comes from anyone's own data. The owner
 edits it on the Settings page, which saves a new version in the database (never here).
 
-Every input names its reference. Where no published cut-off exists (walking heart rate, time away
-from home, late-night screen time), the points are labelled "design anchor" so they can be told
+Every input names its reference. Where no published cut-off exists (walking heart rate, time
+outside, outings, late-night screen time), the points are labelled "design anchor" so they can be told
 apart from published ones and recalibrated.
 
 Units: heart rates in bpm, HRV in ms, body fat in %, weight in lb, minutes, hours, days.
@@ -19,9 +19,13 @@ import copy
 # c = 0.5 ** (age_days / half_life_days). Not measuring therefore costs points.
 DEFAULT_FLOOR = 20
 
-# Seasonal daylight targets (minutes outdoors in daylight per day, January..December, northern
-# hemisphere). Design anchor: shorter targets in the short days of winter.
-DAYLIGHT_TARGET_BY_MONTH = [30, 30, 45, 60, 90, 120, 120, 120, 90, 60, 45, 30]
+# The first day of age doesn't fade: today's data arrives that night (engine.DEFAULT_GRACE_DAYS).
+FRESHNESS_GRACE_DAYS = 1
+
+# Seasonal targets for time outside (minutes per day, January..December, northern hemisphere).
+# Design anchor: shorter targets in the short days of winter.
+OUTSIDE_TARGET_BY_MONTH = [30, 30, 45, 60, 90, 120, 120, 120, 90, 60, 45, 30]
+DAYLIGHT_TARGET_BY_MONTH = OUTSIDE_TARGET_BY_MONTH  # earlier name, kept for readers of version 1
 
 PHYSICAL = {
     "key": "physical",
@@ -187,17 +191,21 @@ PHYSICAL = {
                 },
                 {
                     "key": "sleep",
-                    "label": "Sleep",
-                    "metric": "sleep_hours",
+                    "label": "Night in bed (house sensors, 7-day average)",
+                    # From the house, not a watch: last activity outside the bedroom at night to
+                    # the first in the morning (importer.derived.night). Time in bed, so awake time
+                    # in bed counts too; nights away from home are unknown, not short.
+                    "metric": "in_bed_hours",
                     "agg": "mean",
                     "window_days": 7,
                     "half_life_days": 3,
                     "weight": 0.4,
                     "score": {
                         "type": "piecewise",
-                        "points": [[4, 0], [5, 20], [6, 50], [7, 100], [9, 100], [10, 70]],
+                        # 7 h asleep at 85 % sleep efficiency is about 8.2 h in bed.
+                        "points": [[5, 0], [6, 25], [7, 55], [8.2, 100], [10.5, 100], [12, 70]],
                     },
-                    "reference": "AASM/SRS: adults need 7 or more hours a night",
+                    "reference": "AASM/SRS: 7 or more hours asleep; sleep efficiency 85 % or more (Ohayon et al. 2017)",
                 },
             ],
         },
@@ -337,25 +345,28 @@ MENTAL = {
             "weight": 15,
             "inputs": [
                 {
-                    "key": "daylight",
-                    "label": "Time in daylight (7-day average, against the season)",
-                    "metric": "daylight_min",
+                    "key": "time_outside",
+                    "label": "Time outside (7-day average, against the season)",
+                    # The largest of: the Watch's time in daylight (0 when worn and none), outdoor
+                    # workouts, walking while away (not at work or a named place) and moving
+                    # about at home while the indoor sensors are quiet (importer.derived).
+                    "metric": "outside_min",
                     "agg": "mean",
                     "window_days": 7,
                     "half_life_days": 3,
-                    "weight": 0.5,
-                    "score": {"type": "seasonal_target", "targets_by_month": DAYLIGHT_TARGET_BY_MONTH},
+                    "weight": 0.6,
+                    "score": {"type": "seasonal_target", "targets_by_month": OUTSIDE_TARGET_BY_MONTH},
                     "reference": "Design anchor by month",
                 },
                 {
-                    "key": "away",
-                    "label": "Hours away from home (7-day average)",
-                    "metric": "away_hours",
+                    "key": "outings",
+                    "label": "Hours out, not at work (7-day average)",
+                    "metric": "outing_hours",
                     "agg": "mean",
                     "window_days": 7,
                     "half_life_days": 3,
-                    "weight": 0.25,
-                    "score": {"type": "piecewise", "points": [[0, 0], [1, 40], [3, 80], [5, 100]]},
+                    "weight": 0.2,
+                    "score": {"type": "piecewise", "points": [[0, 0], [0.5, 40], [1.5, 80], [3, 100]]},
                     "reference": "Design anchor",
                 },
                 {
@@ -365,7 +376,7 @@ MENTAL = {
                     "agg": "mean",
                     "window_days": 7,
                     "half_life_days": 3,
-                    "weight": 0.25,
+                    "weight": 0.2,
                     "score": {
                         "type": "piecewise",
                         "points": [[2000, 0], [4000, 25], [7000, 60], [8000, 80], [10000, 100]],
@@ -396,6 +407,8 @@ MENTAL = {
                     "metric": "tasks_completed",
                     "metric_2": "tasks_created",
                     "agg": "ratio_sum",
+                    # A week with nothing added and nothing done is kept up, not missing.
+                    "zero_over_zero": 1.0,
                     "window_days": 7,
                     "half_life_days": 3,
                     "weight": 0.4,
@@ -411,37 +424,51 @@ MENTAL = {
             "inputs": [
                 {
                     "key": "wake_regularity",
-                    "label": "Regular first movement (spread over 14 days)",
-                    "metric": "first_movement_min",
+                    "label": "Regular wake time (spread over 14 days)",
+                    # The house's wake time; Apple's first steps after 04:00 where the house has none.
+                    "metric": "wake_min",
                     "agg": "std",
                     "window_days": 14,
                     "min_points": 5,
                     "half_life_days": 3,
-                    "weight": 0.4,
+                    "weight": 0.5,
+                    "score": {"type": "piecewise", "points": [[30, 100], [60, 70], [90, 40], [150, 10]]},
+                    "reference": "Design anchor (standard deviation in minutes)",
+                },
+                {
+                    "key": "bedtime_regularity",
+                    "label": "Regular bedtime (spread over 14 days)",
+                    "metric": "bedtime_min",
+                    "agg": "std",
+                    "window_days": 14,
+                    "min_points": 5,
+                    "half_life_days": 3,
+                    "weight": 0.2,
                     "score": {"type": "piecewise", "points": [[30, 100], [60, 70], [90, 40], [150, 10]]},
                     "reference": "Design anchor (standard deviation in minutes)",
                 },
                 {
                     "key": "late_screen",
-                    "label": "Late-night screen time (after 11 PM, 7-day average)",
+                    "label": "Late-night screen time on the Macs (after 11 PM, 7-day average)",
+                    # Off: Timing sees only the Macs, not the phone, so it reads 0 almost every night.
                     "metric": "late_screen_min",
                     "agg": "mean",
                     "window_days": 7,
                     "half_life_days": 3,
-                    "weight": 0.4,
+                    "weight": 0,
                     "score": {"type": "piecewise", "points": [[0, 100], [30, 70], [60, 40], [120, 10]]},
                     "reference": "Design anchor",
                 },
                 {
                     "key": "sleep_rhythm",
-                    "label": "Sleep",
-                    "metric": "sleep_hours",
+                    "label": "Night in bed (house sensors)",
+                    "metric": "in_bed_hours",
                     "agg": "mean",
                     "window_days": 7,
                     "half_life_days": 3,
-                    "weight": 0.2,
-                    "score": {"type": "piecewise", "points": [[5, 20], [6, 50], [7, 100], [9, 100]]},
-                    "reference": "AASM/SRS: 7 or more hours",
+                    "weight": 0.3,
+                    "score": {"type": "piecewise", "points": [[6, 25], [7, 55], [8.2, 100], [10.5, 100], [12, 70]]},
+                    "reference": "AASM/SRS: 7 or more hours asleep (as in Recovery)",
                 },
             ],
         },
@@ -485,6 +512,7 @@ RUBRICS = {
 DEFAULT_CONFIG = {
     "schema": 1,
     "floor": DEFAULT_FLOOR,
+    "freshness_grace_days": FRESHNESS_GRACE_DAYS,
     "ai_adjust_limit": 5,
     "scores": [PHYSICAL, MENTAL],
     "rubrics": RUBRICS,

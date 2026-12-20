@@ -75,7 +75,13 @@ def generate_raw(root: Path, start: date, days: int, seed: int = 7) -> dict[str,
             body["weight_lb"] = {"value": round(weight, 1), "time": "07:30", "source": "Synthetic scale"}
             body["body_fat_pct"] = {"value": round(fat, 1), "time": "07:30", "source": "Synthetic scale"}
         if rng.random() < 0.35:
-            health["sleep"] = [{"summary": {"asleep_hours": round(rng.gauss(6.8, 0.8), 2)}, "segments": []}]
+            # One morning's sleep, the shape Health Auto Export writes (HH:MM segments).
+            end_h = rng.randint(5, 7)
+            segs = [
+                {"start": "00:30", "end": f"{end_h - 1:02d}:00", "hours": end_h - 1.5, "stage": "core"},
+                {"start": f"{end_h - 1:02d}:00", "end": f"{end_h:02d}:00", "hours": 1.0, "stage": "rem"},
+            ]
+            health["sleep"] = [{"summary": {"asleep_hours": end_h - 0.5}, "segments": segs}]
         if rng.random() < 0.15 + 0.2 * progress:
             kind = rng.choice(["traditional_strength_training", "walking", "cycling"])
             health["workouts"] = [{"activity": kind, "minutes": rng.randint(20, 60), "start": "18:00"}]
@@ -128,11 +134,37 @@ def generate_raw(root: Path, start: date, days: int, seed: int = 7) -> dict[str,
             },
         )
         counts["imessage"] += 1
-        home = int(rng.uniform(14, 22) * 3600)
-        away = 86400 - home
+        # Home until mid-morning, out for 2-10 hours (part of it at a friend's), home again; indoor
+        # motion in the evening and the morning, the bedroom at night (the collector's shape).
+        leave = rng.randint(9, 11) * 3600
+        away = int(rng.uniform(2, 10) * 3600)
         named = int(away * rng.choice([0, 0, 0.3, 0.5]))
+        back = leave + away
+
+        def hms(sec: int) -> str:
+            return "00:00:00" if sec >= 86400 else f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
+        spans = [
+            {"from": "00:00:00", "to": hms(leave), "state": "home"},
+            {"from": hms(leave), "to": hms(back - named), "state": "not_home"},
+        ]
+        if named:
+            spans.append({"from": hms(back - named), "to": hms(back), "state": "Synthetic Friend House"})
+        spans.append({"from": hms(back), "to": "00:00:00", "state": "home"})
+        totals = {"home": 86400 - away, "not_home": away - named, "Synthetic Friend House": named}
+        wake = int(rng.gauss(6.8, 0.4) * 3600)
+        bed = int(rng.gauss(22.5, 0.5) * 3600)
+        kitchen = [{"from": hms(t), "to": hms(t + 60), "state": "on"} for t in range(wake + 600, wake + 3600, 600)]
+        kitchen += [{"from": hms(t), "to": hms(t + 60), "state": "on"} for t in range(back, bed, 1200)]
+        hall = [{"from": hms(t + 60), "to": hms(t + 120), "state": "on"} for t in (wake + 600, bed - 300)]
+        bedroom = [{"from": hms(t), "to": hms(t + 60), "state": "on"} for t in (wake - 600, wake, bed)]
         _write(mini / "home-assistant.json", {
-            "presence": {DEMO_PERSON_ENTITY: {"name": "Demo", "spans": [], "seconds_by_state": {"home": home, "not_home": away - named, "Synthetic Friend House": named}}}
+            "presence": {DEMO_PERSON_ENTITY: {"name": "Demo", "spans": spans, "seconds_by_state": totals}},
+            "rooms": {
+                "binary_sensor.kitchen_motion": {"spans": kitchen},
+                "binary_sensor.hall_motion": {"spans": hall},
+                "binary_sensor.master_bedroom_motion": {"spans": bedroom},
+            },
         })  # fmt: skip
         counts["home_assistant"] += 1
         late = rng.choice([0, 0, 600, 1800, 3600])

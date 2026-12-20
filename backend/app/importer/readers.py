@@ -11,16 +11,20 @@ Raw layout (see the dump READMEs): <raw>/iphone-health/YYYY/YYYY-MM-DD/health.js
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.importer import derived
+
+# Daily totals that are 0, not missing, on a day the Watch was worn (see read_health).
+ZERO_WHEN_WORN = ("daylight_min", "exercise_min", "flights", "stand_hours")
+FIRST_MOVEMENT_FROM = 4 * 60
 STRENGTH = re.compile(r"strength|weight|core_training|resistance", re.I)
 TRANSCRIPT_LINE = re.compile(r"^(\d\d):(\d\d):\d\d\s")
 LATE_HOURS = {"23", "00", "01", "02", "03"}
-NOT_A_PLACE = {"home", "not_home", "unavailable", "unknown", ""}
 
 
 @dataclass
@@ -174,18 +178,18 @@ def read_health(day: date, data: Mapping, tz: ZoneInfo) -> HealthDay:
     if isinstance(movement, Mapping):
         first = _minutes(movement.get("first_steps")) or _minutes(movement.get("first_heart_rate"))
         last = _minutes(movement.get("last_steps")) or _minutes(movement.get("last_heart_rate"))
-        if first is not None:
+        # Steps before 04:00 are the night before (coming home, a trip downstairs), not waking up.
+        if first is not None and first >= FIRST_MOVEMENT_FROM:
             m["first_movement_min"] = first
         if last is not None:
             m["last_movement_min"] = last
         if isinstance(movement.get("watch_worn"), bool):
             m["watch_worn"] = 1.0 if movement["watch_worn"] else 0.0
-    sleep = data.get("sleep")
-    if isinstance(sleep, list):
-        hours = [_num((s.get("summary") or {}).get("asleep_hours")) for s in sleep if isinstance(s, Mapping)]
-        hours = [h for h in hours if h is not None]
-        if hours:
-            m["sleep_hours"] = sum(hours)
+    # Worn all day and nothing recorded is a real zero for these totals (the Watch writes samples
+    # only while it happens). Only when the day's steps synced, so a sync gap stays missing.
+    if m.get("watch_worn") == 1.0 and "steps" in m:
+        for name in ZERO_WHEN_WORN:
+            m.setdefault(name, 0.0)
     workouts = data.get("workouts") if isinstance(data.get("workouts"), list) else []
     if data.get("steps") is not None or workouts:
         # A day with Apple Health data and no workouts is a real zero.
@@ -211,6 +215,79 @@ def read_health(day: date, data: Mapping, tz: ZoneInfo) -> HealthDay:
         if key in data:
             out.moods.extend(read_state_of_mind(day, data[key], tz))
     return out
+
+
+def _sleep_segments(data: Mapping | None) -> list[tuple[int, int, str]]:
+    """A health.json's sleep segments as (start, end, stage), start/end in minutes of the file's own
+    clock (HH:MM), in the order the file lists them."""
+    out = []
+    for night in (data or {}).get("sleep") or []:
+        if not isinstance(night, Mapping):
+            continue
+        for seg in night.get("segments") or []:
+            if not isinstance(seg, Mapping):
+                continue
+            a, b = _minutes(seg.get("start")), _minutes(seg.get("end"))
+            if a is not None and b is not None:
+                out.append((int(a), int(b), str(seg.get("stage") or "")))
+    return out
+
+
+def _absolute(segs: list[tuple[int, int, str]], day_offset: int) -> list[tuple[int, int, str]]:
+    """Place a file's segments on a timeline (minutes from 00:00 of the file's day). Health Auto
+    Export files a segment under every day it touches, so a night crossing midnight shows up in both
+    days' files with only HH:MM times. When the list wraps past midnight, the part before the wrap is
+    either the evening before (the night ends on this day) or this evening (it ends tomorrow): take
+    the placement under which more segments touch the file's own day; a tie means the night ends
+    on this day."""
+    wrap = next((i for i in range(1, len(segs)) if segs[i][0] < segs[i - 1][0] - 360), None)
+    if wrap is None and segs and segs[-1][1] < segs[-1][0]:
+        wrap = len(segs)  # the last segment itself crosses midnight
+
+    def place(base: int) -> list[tuple[int, int]]:
+        out = []
+        for i, (a, b, _) in enumerate(segs):
+            off = base + (1440 if wrap is not None and i >= wrap else 0)
+            out.append((a + off, b + off + (1440 if b < a else 0)))
+        return out
+
+    def touching(placed: list[tuple[int, int]]) -> int:
+        return sum(1 for a, b in placed if b > 0 and a < 1440)
+
+    base = 0
+    if wrap is not None and touching(place(-1440)) >= touching(place(0)):
+        base = -1440
+    return [(a + day_offset, b + day_offset, st) for (a, b), (_, _, st) in zip(place(base), segs, strict=True)]
+
+
+def apple_sleep_night(prev: Mapping | None, cur: Mapping | None) -> float | None:
+    """Hours asleep (stages other than awake/in bed) for the sleep that ended on `cur`'s day (from
+    18:00 the day before to 18:00), from that day's and the day before's health.json. Each segment
+    counts once even though both files carry it."""
+    p, c = _sleep_segments(prev), _sleep_segments(cur)
+    if not c and not p:
+        return None
+    placed = set(_absolute(p, -1440)) | set(_absolute(c, 0))
+    asleep = sorted({(a, b) for a, b, st in placed if st not in ("awake", "inBed", "in_bed") and -360 < b <= 1080})
+    total, cursor = 0, None
+    for a, b in asleep:  # union of intervals
+        if cursor is not None and a < cursor:
+            a = cursor
+        if b > a:
+            total += b - a
+        cursor = max(cursor or b, b)
+    return round(total / 60, 2) if total else None
+
+
+def sent_times(data: Mapping) -> list[str]:
+    """HH:MM:SS of the messages the owner sent that day. Times only."""
+    out = []
+    for msg in data.get("messages") or []:
+        if isinstance(msg, Mapping) and (msg.get("from_me") is True or msg.get("sender") == "me"):
+            t = msg.get("time")
+            if isinstance(t, str):
+                out.append(t)
+    return sorted(out)
 
 
 def read_imessage(data: Mapping) -> dict[str, float]:
@@ -246,22 +323,18 @@ def read_imessage(data: Mapping) -> dict[str, float]:
     return out
 
 
-def read_home_assistant(data: Mapping, person: str, exclude_places: Iterable[str]) -> dict[str, float]:
-    """Hours away from home and hours at named places (friends', family's), for one person
-    entity. Place names are matched, never returned."""
-    presence = (data.get("presence") or {}).get(person)
-    if not isinstance(presence, Mapping):
-        return {}
-    by_state = presence.get("seconds_by_state") or {}
-    known = {
-        k: float(v) for k, v in by_state.items() if isinstance(v, int | float) and k not in ("unavailable", "unknown")
-    }
-    if not known:
-        return {}
-    excluded = {p.strip().lower() for p in exclude_places}
-    away = sum(v for k, v in known.items() if k != "home")
-    places = sum(v for k, v in known.items() if k.lower() not in NOT_A_PLACE and k.lower() not in excluded)
-    return {"away_hours": away / 3600, "named_place_hours": places / 3600, "presence_hours": sum(known.values()) / 3600}
+def read_home_assistant(
+    data: Mapping,
+    person: str,
+    exclude_places: Iterable[str],
+    near_home: Iterable[str] = (),
+    bed_area: Sequence[str] = (),
+) -> dict[str, float]:
+    """Hours away from home, on outings (away, not at work) and at named places (friends',
+    family's), for one person entity, with near-home zone jitter folded into home
+    (derived.presence_spans). Place names are matched, never returned."""
+    spans = derived.presence_spans(data, person, near_home, bed_area)
+    return derived.presence_metrics(spans, exclude_places)
 
 
 def read_app_usage(data: Mapping) -> dict[str, float]:

@@ -22,14 +22,32 @@ personal goals live only in the app's database and the deployment's secrets.
   appears in the export; until then the site says "No mood logged yet". The chore tracker's
   daily camera pass rates each room's tidiness 0–100 (`home-tidiness.json`); the importer stores
   the average as the day's Home rating, with only "N rooms rated" as evidence.
+- **Derived signals** (`backend/app/importer/derived.py`), combining sources, numbers only:
+  - *True zeros:* on a day the Watch was worn and the steps synced, daylight, exercise, flights
+    and stand hours with no samples are 0, not missing. Timing's "empty" days are unknown (it
+    can't tell a day without a Mac from a day it didn't sync).
+  - *Presence:* zones that overlap home (found from the data: passed through on the way out on
+    3+ days, or `HEALTH_IMPORT_HA_NEAR_HOME_PLACES`) count as home while indoor motion goes on and
+    overnight. `outing_hours` is time away that isn't at work.
+  - *Time outside* (`outside_min`): the largest of the Watch's time in daylight, outdoor
+    workouts, walking while out (steps in the away part of each hour at 100 a minute) and moving
+    about at home while the indoor sensors are quiet.
+  - *The night from the house* (`in_bed_hours`, `bedtime_min`, `wake_min`), credited to the
+    morning: from the last activity outside the bedroom/bathroom (indoor motion, messages sent,
+    the Macs) to the first in the morning; unknown on nights away. Sensors in the bed area match
+    `HEALTH_IMPORT_HA_BED_AREA`. Apple sleep (`sleep_hours`) is counted once, on the morning a
+    night ends.
 - **Scoring** (`backend/app/scoring`): weighted components scored against published references
   (ACE body-fat categories, Cooper Institute VO2 max norms, 2025 AHA/ACC blood pressure
   categories, WHO activity guidelines, AASM sleep, WHO-5), with freshness decay so missing data
   costs points:
 
   ```
-  value = c × score + (1 − c) × floor,   c = 0.5 ^ (age_days / half_life_days)
+  value = c × score + (1 − c) × floor,   c = 0.5 ^ (max(0, age_days − grace) / half_life_days)
   ```
+
+  `grace` (`freshness_grace_days`, default 1): a day's data arrives that night, so a day-old
+  value isn't faded. A week with no tasks added or done is "kept up" (`zero_over_zero`).
 
   Coverage (weighted freshness) is shown beside every score. Soft parts (connection, home,
   engagement) take an AI rating against a written rubric; the AI may move each total by at most
