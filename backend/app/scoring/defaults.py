@@ -392,18 +392,38 @@ MENTAL = {
             "inputs": [
                 {
                     "key": "tidiness",
-                    "label": "Room tidiness (AI rating of the daily camera pass)",
+                    "label": "Room tidiness (the messier half of the rooms, daily camera pass)",
+                    # The importer stores the mean of the lower half of the room ratings (4 rooms:
+                    # the two lowest), so a tidy room can't offset a messy one.
                     "metric": "ai:home",
                     "agg": "mean",
                     "window_days": 3,
                     "half_life_days": 3,
-                    "weight": 0.6,
+                    "weight": 0.7,
                     "score": {"type": "piecewise", "points": [[0, 0], [100, 100]]},
-                    "reference": "AI rating 0-100 against the Home rubric",
+                    "reference": "AI rating 0-100 against the chore tracker's rubric (home-v2)",
+                },
+                {
+                    "key": "open_chores",
+                    "label": "Open camera chores",
+                    # Chores the chore tracker's camera pass has open (each one a real mess: one per
+                    # kind and room), counted when it rates the rooms.
+                    "metric": "chores_open",
+                    "agg": "latest",
+                    "half_life_days": 3,
+                    "weight": 0.3,
+                    "score": {
+                        "type": "piecewise",
+                        # 0 = nothing the cameras flag; 1 = one real mess left out; 6 = the most the
+                        # tracker has had open at once.
+                        "points": [[0, 100], [1, 60], [2, 35], [3, 20], [4, 10], [6, 0]],
+                    },
+                    "reference": "Design anchor from the chore tracker's own history",
                 },
                 {
                     "key": "chores",
                     "label": "Tasks done vs added (7 days)",
+                    # Off: it counts every personal to-do, not the house.
                     "metric": "tasks_completed",
                     "metric_2": "tasks_created",
                     "agg": "ratio_sum",
@@ -411,7 +431,7 @@ MENTAL = {
                     "zero_over_zero": 1.0,
                     "window_days": 7,
                     "half_life_days": 3,
-                    "weight": 0.4,
+                    "weight": 0,
                     "score": {"type": "piecewise", "points": [[0, 20], [0.5, 60], [1, 100]]},
                     "reference": "Design anchor: keeping up = done at least as many as added",
                 },
@@ -497,8 +517,10 @@ RUBRICS = {
         "Evidence: counts and kinds of contact only, never names or quotes."
     ),
     "home": (
-        "Rate how tidy each room looks in today's camera pass, 0-100 (dishes, clutter, "
-        "laundry). 100 = clean and put away; 50 = lived-in, a few things out; 0 = piled up. "
+        "Rate how tidy each room looks in today's camera pass, 0-100 (clutter, dishes, "
+        "laundry, surfaces). 100 = clean and put away; 50 = lived-in, a few things out; 0 = piled "
+        "up. The worst category decides; full laundry baskets are piles and a covered desk is a "
+        "covered surface. The house is the mean of the messier half of the rooms. "
         "Store the numbers only; never keep images."
     ),
     "engagement": (

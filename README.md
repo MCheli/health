@@ -21,7 +21,9 @@ personal goals live only in the app's database and the deployment's secrets.
   text are read in memory to count and never stored. Apple's *State of Mind* is imported when it
   appears in the export; until then the site says "No mood logged yet". The chore tracker's
   daily camera pass rates each room's tidiness 0–100 (`home-tidiness.json`); the importer stores
-  the average as the day's Home rating, with only "N rooms rated" as evidence.
+  the mean of the messier half of the rooms (with 4 rooms, the two lowest) as the day's Home
+  rating, with only room counts as evidence, plus the number of open camera chores and the oldest
+  one's age as daily metrics.
 - **Derived signals** (`backend/app/importer/derived.py`), combining sources, numbers only:
   - *True zeros:* on a day the Watch was worn and the steps synced, daylight, exercise, flights
     and stand hours with no samples are 0, not missing. Timing's "empty" days are unknown (it

@@ -47,8 +47,9 @@ class Mood:
 
 @dataclass
 class TidinessRating:
-    value: float  # mean of the room ratings, 0-100
-    rooms: int
+    value: float  # mean of the messier half of the room ratings, 0-100
+    rooms: int  # rooms rated
+    counted: int  # rooms in the messier half
     rubric_version: str
 
 
@@ -363,9 +364,17 @@ def read_tasks(data: Mapping) -> dict[str, float]:
     return out
 
 
+def messier_half(ratings: Iterable[float]) -> list[float]:
+    """The lower half of the ratings, rounded up (4 rooms -> the two lowest, 3 -> two, 1 -> one), so a
+    tidy room can't offset a messy one."""
+    ordered = sorted(ratings)
+    return ordered[: (len(ordered) + 1) // 2]
+
+
 def read_home_tidiness(data: Mapping) -> TidinessRating | None:
-    """The chore tracker's room ratings (mac-mini `home-tidiness.json`): the mean of the valid room
-    ratings (0-100) and how many rooms were rated. Room names and reasons are not returned."""
+    """The chore tracker's room ratings (mac-mini `home-tidiness.json`): the house's tidiness is the
+    mean of the messier half of the valid room ratings (0-100), with how many rooms were rated. Room
+    names and reasons are not returned."""
     ratings = []
     for r in data.get("rooms") or []:
         if not isinstance(r, Mapping):
@@ -376,7 +385,19 @@ def read_home_tidiness(data: Mapping) -> TidinessRating | None:
     if not ratings:
         return None
     version = data.get("rubric_version")
-    return TidinessRating(sum(ratings) / len(ratings), len(ratings), str(version)[:32] if version else "")
+    worst = messier_half(ratings)
+    return TidinessRating(sum(worst) / len(worst), len(ratings), len(worst), str(version)[:32] if version else "")
+
+
+def read_chore_backlog(data: Mapping) -> dict[str, float]:
+    """From the same file (rubric home-v2 on): open chore-tracker chores when the rating was taken
+    (`chores_open`) and the oldest one's age in days (`chores_oldest_days`). Missing = unknown."""
+    out = {}
+    for key, metric in (("open_chores", "chores_open"), ("oldest_open_chore_days", "chores_oldest_days")):
+        v = _num(data.get(key))
+        if v is not None and 0 <= v <= 10_000:
+            out[metric] = v
+    return out
 
 
 def read_transcript(text: str) -> dict[str, float]:

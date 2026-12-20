@@ -63,7 +63,8 @@ export const METRIC_LABELS: Record<string, string> = {
   outside_walk_min: 'Outside: walking while out (min)', outside_home_min: 'Outside: at home (min)',
   outside_workout_min: 'Outside: outdoor workouts (min)', outing_hours: 'Hours out, not at work',
   in_bed_hours: 'Night in bed (h, house sensors)', bedtime_min: 'Bedtime (min after noon)',
-  wake_min: 'Wake time (min after midnight)',
+  wake_min: 'Wake time (min after midnight)', chores_open: 'Open camera chores',
+  chores_oldest_days: 'Oldest open camera chore (days)',
 }
 
 /** Rounds to a whole number of points, never "−0". */
