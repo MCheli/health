@@ -57,7 +57,8 @@ personal goals live only in the app's database and the deployment's secrets.
   the Settings page and history is recomputed under the new version (the chart marks the day).
   `scoring/defaults.py` is the shipped default.
 - **Pages:** Today (both scores as 0–100 rings, the 30-day change and 90-day trend in plain
-  words, how up to date the data is, the long chart), Physical, Mental, Check-in (weekly WHO-5
+  words, how up to date the data is, the long chart, and under the nightly note the recent
+  increases and decreases of each score: `backend/app/scoring/movers.py`), Physical, Mental, Check-in (weekly WHO-5
   and a "Log my mood" shortcut button), Day by day, How it works, Sharing (allowlist, four
   sharing switches per person, optional end date, visit log), Settings, and a public `/privacy`
   page. Every score part has a one-line explanation (`frontend/src/lib/explain.ts`).
