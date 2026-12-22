@@ -72,6 +72,8 @@ export interface ScoreMovers {
   now: number
   before: number
   change: number
+  /** The part of the change that comes from how the score is measured. */
+  measured: number
   increases: MoverSide
   decreases: MoverSide
 }

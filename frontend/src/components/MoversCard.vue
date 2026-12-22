@@ -49,6 +49,9 @@ function move(s: ScoreMovers): string {
           </h3>
           <p class="text-sm tabular-nums">{{ move(s) }}</p>
         </div>
+        <p v-if="s.measured" class="text-sm muted tabular-nums mt-1">
+          Your own readings: {{ signed(s.change - s.measured) }}. How the score is measured: {{ signed(s.measured) }}.
+        </p>
         <div class="grid gap-3 md:gap-4 md:grid-cols-2 mt-3">
           <div v-for="side in SIDES" :key="side.key" class="panel min-w-0">
             <h4 class="flex items-center gap-1.5 font-semibold text-[0.95rem]">

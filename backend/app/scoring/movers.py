@@ -91,14 +91,31 @@ SCORED: dict[str, tuple[str, str]] = {
 }
 
 
+# Readings where a lower number scores better. (Night in bed can be too short or too long.)
+LOWER_IS_BETTER = {
+    "body_fat",
+    "weight_vs_target",
+    "resting_hr",
+    "walking_hr",
+    "open_chores",
+    "chore_days",
+    "wake_regularity",
+    "bedtime_regularity",
+    "late_screen",
+}
+EITHER_WAY = {"sleep", "sleep_rhythm"}
+
+
 def _num(v: float, digits: int) -> str:
+    if abs(v) < 1e-9:
+        return "0"
     text = f"{v:,.{digits}f}"
     return text[1:] if text.startswith("-") and not text.strip("-0.,") else text
 
 
 def _signed(v: float) -> str:
     text = _num(abs(v), 1)
-    return text if text == "0.0" else f"{'+' if v > 0 else '−'}{text}"
+    return text if text in ("0", "0.0") else f"{'+' if v > 0 else '−'}{text}"
 
 
 def _pair(now: float, then: float, digits: int) -> tuple[str, str]:
@@ -141,14 +158,53 @@ def _against_normal(ratio: float) -> str:
     return "right at your own normal" if pct == 0 else f"{pct}% {'above' if ratio > 1 else 'below'} your own normal"
 
 
+def _short(against: str) -> str:
+    """The second mention: "12% below" (but "right at your own normal" stays whole)."""
+    return against if against.startswith("right") else against.removesuffix(" your own normal")
+
+
 def _mean(inputs: Sequence[Mapping], field: str) -> float | None:
     vals = [i[field] for i in inputs if i["score"] is not None]
     return sum(vals) / len(vals) if vals else None
 
 
+def _whole_week_why(points: float, now_days: Sequence[Mapping], then_days: Sequence[Mapping]) -> str:
+    """The two weeks' averages, for when the newest figure doesn't tell the story: it went the
+    other way, or hardly moved while the week as a whole did."""
+    now = now_days[-1]
+    key = now["key"]
+    _, lead, unit, digits = READINGS.get(key) or ("", "Averaging", " of 100", 0)
+    field = "raw" if key in READINGS else "score"
+    newest = f"{_num(now[field], digits)}{unit}"
+    vague = f"It scored {'higher' if points > 0 else 'lower'} over the week as a whole. The newest figure is {newest}."
+    ratios = [[r for i in days if (r := _ratio(i["note"])) is not None] for days in (now_days, then_days)]
+    if all(ratios):
+        r_now, r_then = (sum(r) / len(r) for r in ratios)
+        a, b = _against_normal(r_now), _against_normal(r_then)
+        if a == b or _sign(r_now - r_then) != _sign(points):
+            return vague
+        return f"Over the whole week it was {a}; the week before it was {_short(b)}. The newest figure is {newest}."
+    x, y = _mean(now_days, field), _mean(then_days, field)
+    a, b = _pair(x, y, max(digits, 1) if max(x, y) < 10 else digits)
+    better = _sign(y - x if key in LOWER_IS_BETTER else x - y)
+    if a == b or (key not in EITHER_WAY and better != _sign(points)):
+        return vague
+    if lead == "Adding up to":
+        start, unit = "Over the whole week its 7-day total averaged", unit.removesuffix(" a week")
+    elif lead in ("Averaging", "Reading", "At"):
+        start = "Over the whole week it averaged"
+    else:
+        start = f"Over the whole week, {lead[0].lower()}{lead[1:]}"
+    why = f"{start} {a}{unit}, {'up' if x > y else 'down'} from {b} the week before."
+    last = _num(now[field], digits)
+    if last == _num(y, digits) != _num(x, digits):
+        return f"{why} It is back at {last} now."
+    return why if last == _num(x, digits) else f"{why} The newest figure is {last}."
+
+
 def _reading_why(points: float, now_days: Sequence[Mapping], then_days: Sequence[Mapping]) -> str:
     """`*_days`: the input on each day of the two weeks. The newest day of each is quoted, since
-    those are the figures the other pages show; the weeks' averages only where the two disagree."""
+    those are the figures the other pages show; the weeks' averages where those mislead."""
     higher = "higher" if points > 0 else "lower"
     now, then = (d[-1] if d else None for d in (now_days, then_days))
     if not now or not then or now["score"] is None or then["score"] is None:
@@ -161,29 +217,20 @@ def _reading_why(points: float, now_days: Sequence[Mapping], then_days: Sequence
         return (
             f"It was in a {higher}-scoring published range for more of the week. Averaging {a} now, {b} a week earlier."
         )
+    whole = abs(_mean(now_days, "score") - _mean(then_days, "score"))
+    if (now["score"] - then["score"]) * _sign(points) <= max(0.01, whole / 2):
+        return _whole_week_why(points, now_days, then_days)
     if key in READINGS:
         _, lead, unit, digits = READINGS[key]
         x, y = now["raw"], then["raw"]
     else:
         lead, unit, digits = SCORED[key][1] if key in SCORED else "Scoring", " of 100", 0
         x, y = now["score"], then["score"]
-    field = "raw" if key in READINGS else "score"
-    a, b = _pair(x, y, digits)
-    if _sign(now["score"] - then["score"], 0.01) != _sign(points):
-        # The average over the week moved one way, the newest figure the other (or not at all).
-        m_now, m_then = _mean(now_days, field), _mean(then_days, field)
-        c, d = _pair(m_now, m_then, max(digits, 1) if max(m_now, m_then) < 10 else digits)
-        s_now, s_then = _mean(now_days, "score"), _mean(then_days, "score")
-        # Lower can be better (heart rates), so the numbers' own direction is only said when the
-        # scores behind them moved the way the points did.
-        if c != d and _sign(s_now - s_then) == _sign(points):
-            way = "up" if m_now > m_then else "down"
-            return f"Over the whole week it averaged {c}{unit}, {way} from {d}. The newest figure is {_num(x, digits)}."
-        return f"It scored {higher} over the week as a whole. The newest figure is {a}{unit}."
     r_now, r_then = _ratio(now["note"]), _ratio(then["note"])
     if r_now is not None and r_then is not None and _against_normal(r_now) != _against_normal(r_then):
-        was = _against_normal(r_then).removesuffix(" your own normal")
-        return f"{lead} {a}{unit}, {_against_normal(r_now)}; a week earlier it was {was}."
+        was = _short(_against_normal(r_then))
+        return f"{lead} {_num(x, digits)}{unit}, {_against_normal(r_now)}; a week earlier it was {was}."
+    a, b = _pair(x, y, digits)
     if a == b:
         why = f"{lead} {a}{unit}, about the same as a week earlier."
     else:
@@ -372,6 +419,7 @@ def explain_change(
         items.append({"label": c["label"], "why": _component_why(e, c, o, floor), "points": e.points, "kind": kind})
 
     after, before = (round(sum(d.value for d in w) / WINDOW_DAYS, 1) for w in (now, then))
+    measured = round(sum(i["points"] for i in items if i["kind"] != "reading"), 1)
     items = [i for i in items if abs(i["points"]) >= 0.005]
     groups = [_split([i for i in items if (i["points"] > 0) is up]) for up in (True, False)]
     flat = []
@@ -379,7 +427,13 @@ def explain_change(
         flat += [*named, *([{"points": sum(r["points"] for r in rest)}] if rest else [])]
     for item, t in zip(flat, _tenths([i["points"] for i in flat], round((after - before) * 10)), strict=True):
         item["points"] = t / 10
-    out: dict[str, Any] = {"now": after, "before": before, "change": round(after - before, 1)}
+    out: dict[str, Any] = {
+        "now": after,
+        "before": before,
+        "change": round(after - before, 1),
+        # The part of the change that is about the measuring, not the person.
+        "measured": measured,
+    }
     at = 0
     for side, (named, rest) in zip(("increases", "decreases"), groups, strict=True):
         at += len(named)
