@@ -59,6 +59,8 @@ onMounted(load)
         <p>So not measuring pulls a score down, and stepping on the scale only helps if the reading is good. <strong>Data up to date</strong> is the weighted freshness of everything behind a score: 100% means every reading is from today.</p>
         <h3 class="mt-1">Change over time</h3>
         <p>The ring shows the 7-day average. Beside it: the change against the 7-day average 30 days earlier (“up 3 over 30 days”), and the 90-day trend in points per month. Late data (the phone syncs late, blood pressure apps write days later) is picked up because the last 30 days are re-imported and re-scored every night.</p>
+        <h3 class="mt-1">What moved the scores</h3>
+        <p>Recent increases and decreases compare the 7-day average with the one a week earlier. A score is a weighted sum, so each reading’s share of the move can be worked out exactly, and the two columns add up to the move itself. A reading can also move the score only because its data got older, came back or is measured differently; those items carry a tag.</p>
         <p class="muted text-sm">Scoring version {{ data.version }}<template v-if="data.note">: {{ data.note }}</template>. When the scoring changes, history is recomputed and the chart marks the day.</p>
       </section>
       <section v-for="s in data.config.scores" :key="s.key" class="card">

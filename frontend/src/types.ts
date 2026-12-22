@@ -53,3 +53,31 @@ export interface ComponentResult {
 
 export type Point = [string, number]
 export type SeriesMap = Record<string, Point[]>
+
+export interface Mover {
+  label: string
+  points: number
+  why: string
+  kind: string
+}
+
+export interface MoverSide {
+  total: number
+  items: Mover[]
+  smaller: { count: number; points: number } | null
+}
+
+/** Recent increases and decreases of one score: together they are now minus before. */
+export interface ScoreMovers {
+  now: number
+  before: number
+  change: number
+  increases: MoverSide
+  decreases: MoverSide
+}
+
+export interface Movers {
+  periods: { from: string; to: string; before_from: string; before_to: string }
+  physical?: ScoreMovers
+  mental?: ScoreMovers
+}

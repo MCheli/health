@@ -31,6 +31,7 @@ from app.models import (
 from app.scoring.engine import change_summary, rolling_mean
 from app.services.access import Access
 from app.services.configs import active_config
+from app.services.scores import recent_movers
 
 router = APIRouter()
 
@@ -53,6 +54,8 @@ MENTAL_METRICS = {
 OWNER_ONLY_METRICS = {
     "speech_lines", "speech_minutes", "named_place_hours", "chores_open", "chores_oldest_days", "chores_waiting_days",
 }  # fmt: skip
+# Inputs only the owner sees behind a mental part (by key prefix).
+OWNER_ONLY_INPUTS = ("ai_", "tidiness", "places", "open_chores", "chore_days")
 
 
 def _score_block(history: list[DailyScore], key: str, day: date) -> dict | None:
@@ -95,11 +98,7 @@ def _filter_detail(detail: dict, access: Access) -> dict:
             scores["mental"].pop("components", None)
         elif not access.is_self:
             for comp in scores["mental"].get("components", []):
-                comp["inputs"] = [
-                    i
-                    for i in comp.get("inputs", [])
-                    if not i["key"].startswith(("ai_", "tidiness", "places", "open_chores", "chore_days"))
-                ]
+                comp["inputs"] = [i for i in comp.get("inputs", []) if not i["key"].startswith(OWNER_ONLY_INPUTS)]
     return detail
 
 
@@ -186,6 +185,15 @@ async def overview(
         )
         if review is not None:
             summary = {"day": review.day.isoformat(), "text": review.summary, "model": review.model}
+    # What moved the scores names the readings behind them, so it follows the details switches.
+    detail_keys = [k for k in ("physical", "mental") if getattr(access, f"{k}_details")]
+    movers = await recent_movers(
+        db,
+        access.owner_id,
+        history,
+        detail_keys,
+        hide=lambda key: not access.is_self and key.startswith(OWNER_ONLY_INPUTS),
+    )
     mood_count = await db.scalar(select(MoodEntry.id).where(MoodEntry.owner_id == access.owner_id).limit(1))
     return {
         "access": access.as_dict(),
@@ -196,6 +204,7 @@ async def overview(
         "config_versions": [{"version": v, "activated_at": a.isoformat()} for v, a in configs],
         "version_changes": version_changes,
         "summary": summary,
+        "movers": movers if detail_keys else None,
         "mood_logged": mood_count is not None,
     }
 
