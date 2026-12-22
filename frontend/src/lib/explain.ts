@@ -25,3 +25,12 @@ export const SOURCE_WORDS: Record<string, string> = {
   ai: 'AI rating',
   none: 'No data',
 }
+
+/** Causes of a score's move that aren't a change in the person; a plain reading has no tag. */
+export const MOVER_TAGS: Record<string, string> = {
+  new_data: 'New data',
+  old_data: 'Old data',
+  source: 'Measured differently',
+  adjustment: 'Nightly review',
+  scoring: 'New scoring',
+}

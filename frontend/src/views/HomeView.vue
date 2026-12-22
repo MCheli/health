@@ -5,12 +5,13 @@ import AppIcon from '@/components/AppIcon.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingCards from '@/components/LoadingCards.vue'
 import LogMood from '@/components/LogMood.vue'
+import MoversCard from '@/components/MoversCard.vue'
 import ScoreCard from '@/components/ScoreCard.vue'
 import TrendChart, { type ChartSeries } from '@/components/TrendChart.vue'
 import { greeting, longDate } from '@/lib/format'
 import { useLoad } from '@/lib/useLoad'
 import { useSession } from '@/stores/session'
-import type { Access, Point, ScoreBlock } from '@/types'
+import type { Access, Movers, Point, ScoreBlock } from '@/types'
 
 interface Overview {
   access: Access
@@ -20,6 +21,7 @@ interface Overview {
   history: { day: string; config_version: number; physical_avg7?: number; mental_avg7?: number }[]
   version_changes: { day: string; version: number }[]
   summary: { day: string; text: string } | null
+  movers: Movers | null
   mood_logged: boolean
 }
 
@@ -73,6 +75,7 @@ const owner = computed(() => (session.access && !session.access.is_self ? sessio
         </div>
         <p class="serif mt-2 text-[1.08rem] leading-relaxed" style="font-variation-settings: 'SOFT' 100, 'opsz' 14">{{ data.summary.text }}</p>
       </section>
+      <MoversCard v-if="(data.physical && data.access.physical_details) || (data.mental && data.access.mental_details)" :movers="data.movers" />
       <LogMood v-if="session.isOwnerView" :logged="data.mood_logged" />
     </div>
   </div>
