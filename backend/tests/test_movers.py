@@ -10,7 +10,7 @@ import pytest
 from app.models import Share
 from app.scoring import default_config
 from app.scoring.engine import compute_day
-from app.scoring.movers import ScoredDay, _tenths, explain_change
+from app.scoring.movers import ScoredDay, _reading_why, _tenths, explain_change
 from app.services import configs, scores
 from tests.conftest import OWNER
 
@@ -105,6 +105,72 @@ def test_newer_low_reading_that_lowers_the_score_is_no_setback():
     assert item["kind"] == "new_data" and item["points"] < 0 and "isn’t a setback" in item["why"]
 
 
+def test_a_small_step_at_the_end_of_a_big_week_quotes_the_weeks():
+    # 28 until the last day of the week before (39.5), then 40.
+    points = [(END - timedelta(days=k), 40.0 if k < 7 else 39.5 if k == 7 else 28.0) for k in range(20)]
+    series = {"vo2_max": points[::-1]}
+    item = _items(explain_change(_days(series), FLOOR))["VO2 max"]
+    assert item["why"] == "Over the whole week it averaged 40.0, up from 29.6 the week before."
+
+
+def _day(key, raw, score, note=""):
+    return {"key": key, "label": key, "raw": raw, "raw_2": None, "score": score, "note": note, "freshness": 1.0}
+
+
+@pytest.mark.parametrize(
+    ("points", "now", "then", "why"),
+    [
+        # The total of a week, and a newest figure that is back where it was.
+        (
+            -1,
+            [_day("exercise_minutes", r, r / 1.5) for r in (90, 90, 150)],
+            [_day("exercise_minutes", 150, 100)] * 3,
+            "Over the whole week its 7-day total averaged 110 minutes, down from 150 the week before. It is back at 150 now.",
+        ),
+        # A capped score can rise while the plain average falls: then no direction is claimed.
+        (
+            1,
+            [_day("time_outside", r, min(100, r)) for r in (90, 90, 80)],
+            [_day("time_outside", r, min(100, r)) for r in (300, 10, 80)],
+            "It scored higher over the week as a whole. The newest figure is 80 minutes a day.",
+        ),
+        (
+            1,
+            [_day("wake_regularity", r, 100 - r) for r in (40, 40, 60)],
+            [_day("wake_regularity", 60, 40)] * 3,
+            "Over the whole week, wake times varied by about 47 minutes, down from 60 the week before. It is back at 60 now.",
+        ),
+        (
+            1,
+            [_day("hrv", 33.0, 85, "1.10x baseline")] * 2,
+            [_day("hrv", 30.0, 60, "1.00x baseline")] * 2,
+            "Averaging 33 ms, 10% above your own normal; a week earlier it was right at your own normal.",
+        ),
+        (
+            1,
+            [_day("hrv", 33.0, 85, "1.10x baseline"), _day("hrv", 27.0, 35, "0.90x baseline")],
+            [_day("hrv", 27.0, 35, "0.90x baseline")] * 2,
+            "Over the whole week it was right at your own normal; the week before it was 10% below. The newest figure is 27 ms.",
+        ),
+        (
+            -1,
+            [_day("places", 0.0, 0)] * 2,
+            [_day("places", 2.2, 42)] * 2,
+            "Adding up to 0 hours a week, down from 2.2 a week earlier.",
+        ),
+    ],
+)
+def test_reasons_read_right(points, now, then, why):
+    assert _reading_why(points, now, then) == why
+
+
+def test_the_measured_part_is_counted_apart():
+    series = {"body_fat_pct": _daily(16, days=5), "steps": _daily(lambda ago: 9000 if ago < 7 else 5000)}
+    r = explain_change(_days(series), FLOOR)
+    data = sum(i["points"] for i in _items(r).values() if i["kind"] != "reading")
+    assert r["measured"] == pytest.approx(data, abs=0.11) and 0 < r["measured"] < r["change"]
+
+
 def test_from_estimate_to_nightly_rating():
     series = {"msg_people": _daily(4), "msg_two_way": _daily(2), "ai:connection": _daily(80, days=5)}
     r = explain_change(_days(series, "mental"), FLOOR)
@@ -121,7 +187,7 @@ def test_nightly_adjustment_is_its_own_item():
     r = explain_change(_days({"steps": _daily(7000)}, adjustments=adj), FLOOR)
     _adds_up(r)
     assert [(i["kind"], i["points"]) for i in r["decreases"]["items"]] == [("adjustment", -1.7)]
-    assert r["decreases"]["items"][0]["why"] == "It averaged −1.7 points this week and 0.0 the week before."
+    assert r["decreases"]["items"][0]["why"] == "It averaged −1.7 points this week and 0 the week before."
 
 
 def test_nothing_changed():
@@ -145,7 +211,10 @@ def test_newest_figure_against_the_weeks_direction():
     }
     item = _items(explain_change(_days(series), FLOOR))["Body fat"]
     assert item["points"] > 0
-    assert item["why"] == "Over the whole week it averaged 19.9%, down from 30.0. The newest figure is 31.0."
+    assert (
+        item["why"]
+        == "Over the whole week it averaged 19.9%, down from 30.0 the week before. The newest figure is 31.0."
+    )
 
 
 def test_hidden_inputs_are_reported_for_the_part_only():
