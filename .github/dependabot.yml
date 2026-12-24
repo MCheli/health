@@ -34,6 +34,12 @@ updates:
       - "/frontend"
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7 (the native compiler) has no compiler API yet, so vue-tsc crashes and
+      # typescript-eslint refuses to run (see #2 and #13). Lift this when vue-tsc and
+      # typescript-eslint both support TypeScript 7.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
