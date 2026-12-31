@@ -14,7 +14,7 @@
     "lint:fix": "oxlint . --fix && eslint . --fix"
   },
   "dependencies": {
-    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource-variable/figtree": "^6.0.0",
     "@fontsource-variable/fraunces": "^6.0.2",
     "pinia": "^4.1.1",
     "vue": "^3.5.48",
